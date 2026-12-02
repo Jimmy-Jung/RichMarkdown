@@ -986,8 +986,6 @@ private struct DiagramCodeBlockView: View {
     let diagram: any RichMarkdownDiagramRendering
     @Environment(\.richMarkdownTheme) private var theme
     @State private var mode: Mode = .preview
-    @State private var fullScreenMode: Mode = .preview
-    @State private var showsFullScreen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -998,46 +996,46 @@ private struct DiagramCodeBlockView: View {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                modePicker($mode)
-                switch mode {
-                case .source:
+                HStack(spacing: 0) {
                     CopyButton(text: source, accessibilityLabel: "코드 복사")
-                case .preview:
-                    Button {
-                        fullScreenMode = .preview
-                        showsFullScreen = true
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .foregroundStyle(theme.textColor)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("다이어그램 전체 화면")
-                    .accessibilityIdentifier("rich-markdown.diagram.open-full-screen")
+                    modeButton(.source, label: "코드", symbol: "chevron.left.forwardslash.chevron.right")
+                    modeButton(.preview, label: "미리 보기", symbol: "play.fill")
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("rich-markdown.diagram.controls")
             }
             .padding(.horizontal, 12)
             .background(theme.codeHeaderBackground)
 
-            content(for: mode)
+            content
                 .background(theme.codeBlockBackground)
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .fullScreenCover(isPresented: $showsFullScreen) { fullScreen }
     }
 
-    private func modePicker(_ selection: Binding<Mode>) -> some View {
-        Picker("다이어그램 표시", selection: selection) {
-            Text("코드").tag(Mode.source)
-            Text("미리 보기").tag(Mode.preview)
+    private func modeButton(_ target: Mode, label: String, symbol: String) -> some View {
+        let isSelected = mode == target
+        return Button {
+            mode = target
+        } label: {
+            Image(systemName: symbol)
+                .imageScale(.small)
+                .foregroundStyle(theme.textColor)
+                .frame(width: 32, height: 28)
+                .background(
+                    isSelected ? theme.textColor.opacity(0.14) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .pickerStyle(.segmented)
-        .fixedSize()
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
-    private func content(for mode: Mode) -> some View {
+    private var content: some View {
         switch mode {
         case .source:
             ScrollView(.horizontal) {
@@ -1049,34 +1047,6 @@ private struct DiagramCodeBlockView: View {
             }
         case .preview:
             diagram.makeSwiftUIView(source: source, theme: theme)
-        }
-    }
-
-    private var fullScreen: some View {
-        NavigationStack {
-            GeometryReader { geometry in
-                ScrollView {
-                    content(for: fullScreenMode)
-                        .frame(maxWidth: .infinity,
-                               minHeight: fullScreenMode == .preview ? geometry.size.height : nil)
-                }
-            }
-            .background(theme.codeBlockBackground)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { showsFullScreen = false }
-                        .accessibilityIdentifier("rich-markdown.diagram.close-full-screen")
-                }
-                ToolbarItem(placement: .principal) {
-                    modePicker($fullScreenMode)
-                }
-                if fullScreenMode == .source {
-                    ToolbarItem(placement: .primaryAction) {
-                        CopyButton(text: source, accessibilityLabel: "코드 복사")
-                    }
-                }
-            }
         }
     }
 }

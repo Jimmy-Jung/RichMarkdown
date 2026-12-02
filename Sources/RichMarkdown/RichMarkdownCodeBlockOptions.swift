@@ -15,7 +15,7 @@ public struct RichMarkdownCodeBlockOptions: Sendable, Equatable {
     public var highlighter: (any RichMarkdownSyntaxHighlighting)?
     /// 담당 언어의 코드 블록을 다이어그램 뷰로 대체한다.
     public var diagram: (any RichMarkdownDiagramRendering)?
-    /// SwiftUI 다이어그램 블록에 원문 전환과 전체 화면 미리 보기를 표시한다.
+    /// SwiftUI 다이어그램 블록에 원문 복사와 코드·미리 보기 전환을 표시한다.
     public var showsDiagramControls: Bool
 
     public init(
