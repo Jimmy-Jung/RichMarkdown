@@ -1,1 +1,1 @@
-{"blocks":[{"runs":[{"c":"text","v":"\\[x\\] 뒤에 글"}],"t":"p"}],"diagnostics":["unterminatedDelimiter","nonParagraphDisplayDelimiter"],"truncated":false}
+{"blocks":[{"kind":"displayBracket","latex":"x","source":"\\[x\\]","t":"math"},{"runs":[{"c":"text","v":"뒤에 글"}],"t":"p"}],"diagnostics":[],"truncated":false}

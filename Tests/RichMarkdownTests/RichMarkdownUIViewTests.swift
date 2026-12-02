@@ -536,7 +536,7 @@ import UIKit
 
         렌더 불가한 LaTeX: \(\frac{\) 와 \(\unknowncommand{x}\)
 
-        문단 전체가 아닌 위치의 display 구분자: 이건 \[x+y\] 인라인 위치입니다.
+        표시 수식 앞 \[x+y\] 표시 수식 뒤
         """#
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -570,7 +570,9 @@ import UIKit
             let text = renderedText(in: view)
             #expect(text.contains("미완성"), "cycle \(cycle): fail-open 원문이 보여야 한다")
             #expect(text.contains(#"\(\frac{\)"#), "cycle \(cycle): 실패 수식 원문 유지")
-            #expect(view.blockStack.arrangedSubviews.count == 5, "cycle \(cycle): 문단 5개")
+            #expect(text.contains("표시 수식 앞"))
+            #expect(text.contains("표시 수식 뒤"))
+            #expect(view.blockStack.arrangedSubviews.count == 7, "cycle \(cycle): 앞뒤 문단과 표시 수식 블록")
             #expect(view.bounds.height > 0, "cycle \(cycle): Auto Layout 높이가 0이면 안 된다")
 
             // 셀 재사용: prepareForReuse → detachMessageView와 동일.

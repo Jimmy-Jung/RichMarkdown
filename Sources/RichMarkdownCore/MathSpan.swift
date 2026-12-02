@@ -3,7 +3,7 @@ import Foundation
 /// 수식 구분자 종류. DEVELOPMENT.md §3 delimiter 규칙.
 package enum MathKind: Sendable, Hashable {
     case inlineParen      // \( ... \)
-    case displayBracket   // \[ ... \]  (공백 제외 paragraph 전체일 때만)
+    case displayBracket   // \[ ... \]  (같은 문단 안의 표시 수식)
     case inlineDollar     // $ ... $    (opt-in)
     case displayDollar    // $$ ... $$  (opt-in, paragraph 전체)
     case inlineDoubleDollar // $$ ... $$ (opt-in .inlineDouble, 문장 안)

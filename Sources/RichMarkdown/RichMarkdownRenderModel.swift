@@ -339,10 +339,7 @@ package final class RichMarkdownRenderModel: ObservableObject {
 
     /// 이 요청이 raster해야 하는 수식 segment (문서 순서, 중복 제거).
     ///
-    /// display segment는 `blockMath` 블록과 1:1이다 — display delimiter는 공백 제외
-    /// paragraph 전체일 때만 인정되고(§3), 그렇지 않으면 diagnostic과 함께 plain text로
-    /// 남아 segment 자체가 만들어지지 않는다. 따라서 `kind.isDisplay` 필터가 곧
-    /// "블록 수식 제외"다.
+    /// 문단 중간의 표시 수식도 파서가 별도 블록으로 나누므로 display segment는 모두 blockMath다.
     private nonisolated static func rasterSegments(
         for parsed: ParsedDocument,
         request: Request

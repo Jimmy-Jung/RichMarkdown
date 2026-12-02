@@ -10,7 +10,7 @@ import Foundation
 /// - link/image 전체 범위는 soft range: 수식 span이 완전히 포함하면 수식이 이기고,
 ///   delimiter가 range 안에 있으면(부분 겹침 포함) 수식이 아니다.
 ///   → `[\(x\)](url)`은 보호되고 `\([a](b)\)`는 수식이다.
-/// - block 수식은 1차 AST paragraph 전체 기준으로 판정하고, 나머지 허용 범위에서 inline을 찾는다.
+/// - 먼저 문단 전체를 감싼 표시 수식을 찾고, 남은 범위에서 문단 중간의 표시 수식과 인라인 수식을 찾는다.
 package struct MathScanner: Sendable {
     package struct Result: Sendable {
         package var spans: [ProtectedMathSpan]
@@ -39,7 +39,7 @@ package struct MathScanner: Sendable {
         self.newlinePositions = bytes.indices.filter { bytes[$0] == 0x0A || bytes[$0] == 0x0D }
         self.hardRanges = Self.merged(forbiddenRanges)
         self.softRanges = Self.merged(softRanges)
-        self.paragraphRanges = paragraphRanges
+        self.paragraphRanges = paragraphRanges.sorted { $0.lowerBound < $1.lowerBound }
         self.dollarMath = dollarMath
     }
 
@@ -71,7 +71,7 @@ package struct MathScanner: Sendable {
             }
         }
 
-        // 2) inline 수식: hard barrier와 block span을 배리어로 두고 허용 구간에서 탐색.
+        // 2) 나머지 수식: 코드·HTML과 이미 찾은 블록을 제외한 구간에서 탐색.
         var barriers = hardRanges + spans.map(\.originalUTF8Range)
         barriers = Self.merged(barriers)
         for segment in allowedSegments(excluding: barriers) {
@@ -100,19 +100,13 @@ package struct MathScanner: Sendable {
 
         // \[ ... \]
         if bytes[s] == UInt8(ascii: "\\"), bytes[s + 1] == UInt8(ascii: "["), !isBackslashEscaped(at: s) {
-            guard e - s >= 4,
-                  bytes[e - 2] == UInt8(ascii: "\\"), bytes[e - 1] == UInt8(ascii: "]"),
-                  !isBackslashEscaped(at: e - 2)
-            else {
+            guard let close = firstUnescapedDelimiter(prefixByte: UInt8(ascii: "\\"), byte: UInt8(ascii: "]"),
+                                                     in: (s + 2)..<e) else {
                 diagnostics.append(MathDiagnostic(kind: .unterminatedDelimiter, utf8Range: trimmed))
                 return nil
             }
-            // 내부에 조기 닫힘 \] 이 있으면 paragraph 전체 wrap이 아니다.
-            if firstUnescapedDelimiter(prefixByte: UInt8(ascii: "\\"), byte: UInt8(ascii: "]"),
-                                       in: (s + 2)..<(e - 2)) != nil {
-                diagnostics.append(MathDiagnostic(kind: .nestedDelimiter, utf8Range: trimmed))
-                return nil
-            }
+            // 문단 앞에서 시작해도 닫는 구분자 뒤에 본문이 있으면 아래 스캔에서 처리한다.
+            guard close + 2 == e else { return nil }
             let inner = trimWhitespace((s + 2)..<(e - 2))
             guard !inner.isEmpty else {
                 diagnostics.append(MathDiagnostic(kind: .emptyMath, utf8Range: trimmed))
@@ -159,6 +153,7 @@ package struct MathScanner: Sendable {
         // 같은 줄에서 한 번 `\)`가 없다고 판정되면 그 줄의 나머지 `\(`도 닫히지 않는다. opener마다 줄 끝까지
         // 다시 훑으면 O(n²)다 (fixture pathological/paren-math-open-run-10000).
         var unterminatedParenLine: Range<Int>?
+        var bracketSearchExhaustedUntil = segment.lowerBound
         while i < segment.upperBound {
             let b = bytes[i]
             if b == UInt8(ascii: "\\"), i + 1 < segment.upperBound,
@@ -180,8 +175,30 @@ package struct MathScanner: Sendable {
             }
             if b == UInt8(ascii: "\\"), i + 1 < segment.upperBound,
                bytes[i + 1] == UInt8(ascii: "["), !isBackslashEscaped(at: i) {
-                // ponytail: paragraph 전체가 아닌 \[...\]는 v1에서 plain text + diagnostic.
-                // 필요가 측정되면 inline display로 승격한다.
+                if i >= bracketSearchExhaustedUntil, !insideSoftRange(i),
+                   let paragraph = paragraph(containing: i) {
+                    let limit = min(paragraph.upperBound, segment.upperBound)
+                    let contentStart = i + 2
+                    if contentStart <= limit,
+                       let close = firstUnescapedDelimiter(prefixByte: UInt8(ascii: "\\"), byte: UInt8(ascii: "]"),
+                                                          in: contentStart..<limit) {
+                        let content = contentStart..<close
+                        let range = i..<(close + 2)
+                        if firstUnescapedDelimiter(prefixByte: UInt8(ascii: "\\"), byte: UInt8(ascii: "["),
+                                                   in: content) != nil {
+                            diagnostics.append(MathDiagnostic(kind: .nestedDelimiter, utf8Range: range))
+                            i = range.upperBound
+                            continue
+                        }
+                        if !trimWhitespace(content).isEmpty, softRangesAllow(span: range, content: content) {
+                            spans.append(makeSpan(range: range, kind: .displayBracket))
+                            i = range.upperBound
+                            continue
+                        }
+                    } else {
+                        bracketSearchExhaustedUntil = limit
+                    }
+                }
                 diagnostics.append(
                     MathDiagnostic(kind: .nonParagraphDisplayDelimiter, utf8Range: i..<min(i + 2, segment.upperBound))
                 )
@@ -211,6 +228,17 @@ package struct MathScanner: Sendable {
             }
             i += 1
         }
+    }
+
+    private func paragraph(containing offset: Int) -> Range<Int>? {
+        var low = 0
+        var high = paragraphRanges.count
+        while low < high {
+            let mid = (low + high) / 2
+            if paragraphRanges[mid].upperBound <= offset { low = mid + 1 } else { high = mid }
+        }
+        guard low < paragraphRanges.count, paragraphRanges[low].contains(offset) else { return nil }
+        return paragraphRanges[low]
     }
 
     /// `\( ... \)` — 한 logical line의 inline 수식.

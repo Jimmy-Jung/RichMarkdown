@@ -852,7 +852,7 @@ UIKit의 `RichMarkdownUIView.markdown` getter도 이 제한된 canonical 텍스�
 기본:
 
 - `\( ... \)` — 인라인. 한 logical line 안에서만 닫힌다.
-- `\[ ... \]` — block. 공백을 제외한 **paragraph 전체**가 감싸진 경우만.
+- `\[ ... \]` — 표시 수식. 문단 중간에 있어도 별도 줄에 조판하고 앞뒤 본문은 보존한다.
 
 `parsesDollarMath: true`(= `dollarMath: [.single]`)일 때 추가:
 

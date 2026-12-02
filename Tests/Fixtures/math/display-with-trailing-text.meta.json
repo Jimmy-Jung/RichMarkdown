@@ -1,5 +1,11 @@
 {
   "expect": {
-    "mathLatex": []
+    "mathLatex": [
+      "x"
+    ],
+    "mathKinds": [
+      "displayBracket"
+    ],
+    "diagnostics": []
   }
 }

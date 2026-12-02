@@ -209,8 +209,9 @@ code / HTML / Link / Image 금지 범위
 ```
 
 - `\(...\)`는 한 logical line의 inline 수식이다.
-- `\[...\]`와 opt-in `$$...$$`는 공백을 제외한 한 paragraph source 전체가 해당
-  구분자로 감싸진 경우에만 block 수식이다.
+- `\[...\]`는 같은 Markdown 문단 안에서 닫히면 표시 수식이다. 문단 중간에 있으면
+  앞뒤 본문을 나눠 수식을 별도 블록으로 둔다.
+- opt-in `$$...$$`는 공백을 제외한 문단 전체를 감쌀 때 block 수식이다.
 - 미완성·빈 구분자와 중첩 delimiter는 plain text와 내부 diagnostic으로 처리한다.
 - 연속 backslash의 홀짝에 따른 escape 결과를 fixture로 고정한다.
 - Dollar math는 기본 비활성화하고 다음 v1 자체 규칙만 약속한다.

@@ -57,10 +57,35 @@ import Testing
         })
     }
 
-    @Test func midParagraphDisplayBracketStaysPlainText() {
-        let doc = parse(#"이건 \[x+y\] 인라인 위치다."#)
-        #expect(doc.allMathSegments.isEmpty)
-        #expect(doc.diagnostics.contains { $0.kind == .nonParagraphDisplayDelimiter })
+    @Test func displayBracketsSplitParagraphPreservingStyleAndSource() throws {
+        let text = #"**공비는** \[r=3\] &amp; 다음은 \[s=9\] 입니다."#
+        let doc = parse(text)
+        try #require(doc.blocks.count == 5)
+        #expect(doc.allMathSegments.map(\.kind) == [.displayBracket, .displayBracket])
+        #expect(doc.allMathSegments.map(\.latex) == ["r=3", "s=9"])
+        #expect(doc.diagnostics.isEmpty)
+        #expect(doc.blocks[0] == .paragraph([InlineRun(content: .text("공비는"), bold: true)]))
+        #expect(doc.blocks[2] == .paragraph([InlineRun(content: .text("& 다음은"))]))
+        #expect(doc.blocks[4] == .paragraph([InlineRun(content: .text("입니다."))]))
+        let bytes = Array(text.utf8)
+        #expect(doc.blockSourceRanges.compactMap { $0 }.map { String(decoding: bytes[$0], as: UTF8.self) }
+                == [#"**공비는**"#, #"\[r=3\]"#, "&amp; 다음은", #"\[s=9\]"#, "입니다."])
+    }
+
+    @Test func multilineDisplayBracketKeepsSurroundingText() throws {
+        let text = "공비는 \\[\nr = 3\n\\] &amp; 다음입니다."
+        let doc = parse(text)
+        try #require(doc.blocks.count == 3)
+        #expect(doc.allMathSegments.map(\.latex) == ["r = 3"])
+        #expect(doc.blocks[0] == .paragraph([InlineRun(content: .text("공비는"))]))
+        #expect(doc.blocks[2] == .paragraph([InlineRun(content: .text("& 다음입니다."))]))
+        #expect(doc.diagnostics.isEmpty)
+    }
+
+    @Test func displayBracketDoesNotCrossParagraphOrCode() {
+        #expect(parse("앞 \\[x\n\n다음\\] 끝").allMathSegments.isEmpty)
+        #expect(parse(#"앞 \[x `code` y\] 끝"#).allMathSegments.isEmpty)
+        #expect(parse(#"앞 \\[x\\] 끝"#).allMathSegments.isEmpty)
     }
 
     // MARK: - inline $$ ... $$ (opt-in .inlineDouble)
@@ -365,11 +390,11 @@ import Testing
     @Test func escapedMathDelimitersKeepBackslash() {
         // 수식으로 인식되지 않은 구분자는 backslash를 유지해야 한다.
         // 그래야 왜 수식이 되지 않았는지 사용자가 볼 수 있다(fail-open 계약).
-        let doc = parse(#"미완성 \(x + y 와 빈 \(\) 와 인라인 위치 \[x+y\]"#)
+        let doc = parse(#"미완성 \(x + y 와 빈 \(\) 와 미완성 표시 수식 \[x+y"#)
         let text = plainText(of: firstParagraphRuns(doc))
         #expect(text.contains(#"\(x + y"#))
         #expect(text.contains(#"\(\)"#))
-        #expect(text.contains(#"\[x+y\]"#))
+        #expect(text.contains(#"\[x+y"#))
     }
 
     @Test func escapedBackslashCollapsesToSingle() {

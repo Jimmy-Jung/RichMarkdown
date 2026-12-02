@@ -1,8 +1,11 @@
 {
   "expect": {
-    "mathLatex": [],
-    "diagnostics": [
-      "nonParagraphDisplayDelimiter"
-    ]
+    "mathLatex": [
+      "x+y"
+    ],
+    "mathKinds": [
+      "displayBracket"
+    ],
+    "diagnostics": []
   }
 }

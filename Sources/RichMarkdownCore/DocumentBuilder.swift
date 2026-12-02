@@ -56,9 +56,15 @@ package enum RichMarkdownParser {
         var blocks: [ParsedBlock] = []
         var blockSourceRanges: [Range<Int>?] = []
         for child in document.blockChildren {
-            guard let block = builder.convert(block: child) else { continue }
-            blocks.append(block)
-            blockSourceRanges.append(utf8Range(of: child, lineMap: lineMap, shift: nil))
+            if let pieces = builder.splitDisplayMath(in: child) {
+                for piece in pieces {
+                    blocks.append(piece.block)
+                    blockSourceRanges.append(piece.range)
+                }
+            } else if let block = builder.convert(block: child) {
+                blocks.append(block)
+                blockSourceRanges.append(utf8Range(of: child, lineMap: lineMap, shift: nil))
+            }
         }
 
         return ParsedDocument(
@@ -215,7 +221,7 @@ private struct ModelBuilder {
     let shift: InlineColumnShift
     /// 범위를 잃은 Text 노드를 가린 버퍼에서 찾을 때 문서 순서를 지키는 커서(이전 찾은 위치 다음부터 찾는다).
     private let searchCursor = SearchCursor()
-    let inlineSpans: [ProtectedMathSpan]
+    let mathSpans: [ProtectedMathSpan]
     let displaySpans: [ProtectedMathSpan]
 
     init(originalBytes: [UInt8], maskedBytes: [UInt8], lineMap: UTF8LineMap, shift: InlineColumnShift, spans: [ProtectedMathSpan]) {
@@ -223,7 +229,7 @@ private struct ModelBuilder {
         self.maskedBytes = maskedBytes
         self.lineMap = lineMap
         self.shift = shift
-        self.inlineSpans = spans.filter { !$0.kind.isDisplay }
+        self.mathSpans = spans
         self.displaySpans = spans.filter { $0.kind.isDisplay }
     }
 
@@ -270,7 +276,11 @@ private struct ModelBuilder {
     func convertBlocks(_ children: LazyMapSequence<MarkupChildren, BlockMarkup>) -> [ParsedBlock] {
         var blocks: [ParsedBlock] = []
         for child in children {
-            if let block = convert(block: child) { blocks.append(block) }
+            if let pieces = splitDisplayMath(in: child) {
+                blocks.append(contentsOf: pieces.map(\.block))
+            } else if let block = convert(block: child) {
+                blocks.append(block)
+            }
         }
         return blocks
     }
@@ -280,7 +290,7 @@ private struct ModelBuilder {
     func convert(block: BlockMarkup) -> ParsedBlock? {
         switch block {
         case let paragraph as Paragraph:
-            return convertParagraph(paragraph)
+            return .paragraph(inlineRuns(of: paragraph))
         case let heading as Heading:
             return .heading(level: heading.level, runs: inlineRuns(of: heading))
         case let code as CodeBlock:
@@ -302,12 +312,74 @@ private struct ModelBuilder {
         }
     }
 
-    private func convertParagraph(_ paragraph: Paragraph) -> ParsedBlock {
-        if let range = utf8Range(of: paragraph, lineMap: lineMap, shift: shift),
-           let span = spans(displaySpans, overlapping: range).first {
-            return .blockMath(MathSegment(span: span))
+    func splitDisplayMath(in block: BlockMarkup) -> [(block: ParsedBlock, range: Range<Int>)]? {
+        guard !displaySpans.isEmpty, let paragraph = block as? Paragraph,
+              let range = utf8Range(of: paragraph, lineMap: lineMap, shift: nil) else { return nil }
+        let displays = spans(displaySpans, overlapping: range)
+        guard let first = displays.first else { return nil }
+        if displays.count == 1, first.originalUTF8Range == trimmedSourceRange(range) {
+            return [(.blockMath(MathSegment(span: first)), range)]
         }
-        return .paragraph(inlineRuns(of: paragraph))
+
+        let runs = inlineRuns(of: paragraph)
+        guard displays.allSatisfy({ range.contains($0.originalUTF8Range) }),
+              runs.lazy.filter({ run in
+                  if case .math(let segment) = run.content { return segment.kind.isDisplay }
+                  return false
+              }).count == displays.count else {
+            return fallbackBlock(paragraph).map { [($0, range)] } ?? []
+        }
+        var pieces: [(block: ParsedBlock, range: Range<Int>)] = []
+        var firstRun = runs.startIndex
+        var firstByte = range.lowerBound
+        var displayIndex = 0
+        for (index, run) in runs.enumerated() {
+            guard case .math(let segment) = run.content, segment.kind.isDisplay else { continue }
+            let source = displays[displayIndex].originalUTF8Range
+            if let text = paragraphBesideDisplay(runs[firstRun..<index]) {
+                pieces.append((text, trimmedSourceRange(firstByte..<source.lowerBound)))
+            }
+            pieces.append((.blockMath(segment), source))
+            firstRun = index + 1
+            firstByte = source.upperBound
+            displayIndex += 1
+        }
+        if let text = paragraphBesideDisplay(runs[firstRun...]) {
+            pieces.append((text, trimmedSourceRange(firstByte..<range.upperBound)))
+        }
+        return pieces
+    }
+
+    private func trimmedSourceRange(_ range: Range<Int>) -> Range<Int> {
+        let bytes = originalBytes[range]
+        func isWhitespace(_ byte: UInt8) -> Bool {
+            byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+        }
+        let start = bytes.firstIndex { !isWhitespace($0) } ?? range.upperBound
+        let end = bytes.lastIndex { !isWhitespace($0) }.map { $0 + 1 } ?? start
+        return start..<end
+    }
+
+    /// 표시 수식이 별도 줄을 차지하므로 경계의 공백과 줄바꿈을 문단에 남기지 않는다.
+    private func paragraphBesideDisplay(_ runs: ArraySlice<InlineRun>) -> ParsedBlock? {
+        func isSpacing(_ run: InlineRun) -> Bool {
+            switch run.content {
+            case .text(let text): return text.allSatisfy { $0 == " " || $0 == "\t" }
+            case .softBreak, .hardBreak: return true
+            default: return false
+            }
+        }
+        guard let start = runs.firstIndex(where: { !isSpacing($0) }),
+              let end = runs.lastIndex(where: { !isSpacing($0) }) else { return nil }
+        var trimmed = Array(runs[start...end])
+        if case .text(let text) = trimmed[0].content {
+            trimmed[0].content = .text(String(text.drop { $0 == " " || $0 == "\t" }))
+        }
+        let last = trimmed.count - 1
+        if case .text(let text) = trimmed[last].content {
+            trimmed[last].content = .text(String(text.reversed().drop { $0 == " " || $0 == "\t" }.reversed()))
+        }
+        return .paragraph(trimmed)
     }
 
     private func convertCodeBlock(_ code: CodeBlock) -> ParsedBlock {
@@ -675,7 +747,7 @@ private struct ModelBuilder {
         // 단, 수식 구분자 escape는 malformed LaTex를 원문으로 보여 주는 fail-open 계약이라
         // 원문 slice 경로를 유지한다. 이 fast path가 여러 entity Text마다 parser를 다시
         // 만드는 O(n^2) 경로를 막는다.
-        let overlappingSpans = spans(inlineSpans, overlapping: range)
+        let overlappingSpans = spans(mathSpans, overlapping: range)
         let source = String(decoding: originalBytes[range], as: UTF8.self)
         if overlappingSpans.isEmpty, !containsLiteralMathDelimiterEscape(in: range) {
             runs.append(style(.text(text.string)))
@@ -696,14 +768,16 @@ private struct ModelBuilder {
         var cursor = range.lowerBound
         for span in overlappingSpans {
             let spanRange = span.originalUTF8Range
-            guard spanRange.lowerBound >= cursor, spanRange.upperBound <= range.upperBound else {
-                continue // 부분 겹침은 발생하지 않아야 한다. fail-open으로 원문 텍스트에 남긴다.
+            guard span.kind.isDisplay || range.contains(spanRange) else { continue }
+            let covered = spanRange.clamped(to: range)
+            if cursor < covered.lowerBound {
+                runs.append(style(.text(slice(cursor..<covered.lowerBound))))
             }
-            if cursor < spanRange.lowerBound {
-                runs.append(style(.text(slice(cursor..<spanRange.lowerBound))))
+            // 여러 줄의 표시 수식은 첫 Text에서만 내보내고, 나머지 가린 부분은 건너뛴다.
+            if covered.lowerBound == spanRange.lowerBound {
+                runs.append(style(.math(MathSegment(span: span))))
             }
-            runs.append(style(.math(MathSegment(span: span))))
-            cursor = spanRange.upperBound
+            cursor = covered.upperBound
         }
         if cursor < range.upperBound {
             runs.append(style(.text(slice(cursor..<range.upperBound))))
@@ -720,19 +794,20 @@ private struct ModelBuilder {
         style: (InlineRun.Content) -> InlineRun,
         into runs: inout [InlineRun]
     ) -> Bool {
-        guard spans.allSatisfy({ range.contains($0.originalUTF8Range) }) else { return false }
+        guard spans.allSatisfy({ $0.kind.isDisplay || range.contains($0.originalUTF8Range) }) else { return false }
 
         var markers = OpaqueMarkerFactory(rawSource: source, decodedText: decodedText)
         var markdown = ""
         var cursor = range.lowerBound
-        var mathMarkers: [(marker: String, span: ProtectedMathSpan)] = []
+        var mathMarkers: [(marker: String, span: ProtectedMathSpan?)] = []
 
         for span in spans {
-            markdown += String(decoding: originalBytes[cursor..<span.originalUTF8Range.lowerBound], as: UTF8.self)
+            let covered = span.originalUTF8Range.clamped(to: range)
+            markdown += String(decoding: originalBytes[cursor..<covered.lowerBound], as: UTF8.self)
             let marker = markers.next()
             markdown += marker
-            mathMarkers.append((marker, span))
-            cursor = span.originalUTF8Range.upperBound
+            mathMarkers.append((marker, covered.lowerBound == span.originalUTF8Range.lowerBound ? span : nil))
+            cursor = covered.upperBound
         }
         markdown += String(decoding: originalBytes[cursor..<range.upperBound], as: UTF8.self)
 
@@ -750,7 +825,7 @@ private struct ModelBuilder {
             if textStart < markerRange.lowerBound {
                 runs.append(style(.text(String(decoded[textStart..<markerRange.lowerBound]))))
             }
-            runs.append(style(.math(MathSegment(span: entry.span))))
+            if let span = entry.span { runs.append(style(.math(MathSegment(span: span)))) }
             textStart = markerRange.upperBound
         }
         if textStart < decoded.endIndex {

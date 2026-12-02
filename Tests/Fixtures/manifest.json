@@ -331,8 +331,8 @@
     },
     {
       "path": "math/display-bracket-mid-paragraph.expected.json",
-      "bytes": 153,
-      "sha256": "dd799194529ab61b03c7b9db2ede98229df4f23a7b0b1578c4e7fe277e934c93"
+      "bytes": 224,
+      "sha256": "9d367e2785e41d7e245d2710bd9dfa2bf5cf35f785599e932ad7f6c308080a4b"
     },
     {
       "path": "math/display-bracket-mid-paragraph.md",
@@ -341,8 +341,8 @@
     },
     {
       "path": "math/display-bracket-mid-paragraph.meta.json",
-      "bytes": 107,
-      "sha256": "0065bf30df4a1686d4ec8f889a10b4535cf130bb16a4b021adb3961698ad5d90"
+      "bytes": 131,
+      "sha256": "7be32192576fc085d3046dc7a4f6481b0f5ad3f13fc95305d3f453f7dfddf448"
     },
     {
       "path": "math/display-bracket-paragraph.expected.json",
@@ -376,8 +376,8 @@
     },
     {
       "path": "math/display-with-trailing-text.expected.json",
-      "bytes": 158,
-      "sha256": "cf2ac2cedbae1f0e2f2f4ca79f5fe9d63228227bf9e69b6c5e7bfd9de235f92d"
+      "bytes": 165,
+      "sha256": "13d23db0421f68bf058b4930f553f405dca2d1e44576bc21413f0f0f43ceada1"
     },
     {
       "path": "math/display-with-trailing-text.md",
@@ -386,8 +386,8 @@
     },
     {
       "path": "math/display-with-trailing-text.meta.json",
-      "bytes": 42,
-      "sha256": "c7428a1eba5796e885d0d35e36b9fcbe854e993c37f662080e69fe48271fa4e1"
+      "bytes": 129,
+      "sha256": "6e6e3bfb175cf554f4b8f004725c7ab5daf162f34aae3e12d5c1e020b98dbecd"
     },
     {
       "path": "math/dollar-no-optin.expected.json",
