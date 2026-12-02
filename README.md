@@ -110,9 +110,10 @@ generation 관리를 공유한다.
 ## 스크린샷
 
 `Examples/RichMarkdownDemo`의 실제 화면. iPhone 16 Pro / iOS 18.6에서 촬영했다.
-정지컷은 `RichMarkdownDemoUITests/DocumentationScreenshotTests`로 (실행법은 해당 파일 주석),
+정지컷은 `scripts/capture-readme-screenshots.sh`로(`RichMarkdownDemoUITests/DocumentationScreenshotTests` 실행,
+코드 블록 화면 09·10·14~16만 바꿀 때는 `scripts/capture-readme-screenshots.sh code-blocks`),
 SSE 스트리밍 GIF는 `scripts/capture-sse-gifs.sh`로, 블록 편집 GIF는 `scripts/capture-sse-gifs.sh block-editor`로 재생성한다.
-2026-10-08에 재촬영한 1206×2622 원본을 유지하고 표에서는 폭 360px로 표시한다. 이미지를 누르면 원본을 볼 수 있다.
+1206×2622 원본(2026-10-08 촬영, 09·10·14~16은 2026-12-02 촬영)을 유지하고 표에서는 폭 360px로 표시한다. 이미지를 누르면 원본을 볼 수 있다.
 
 | 인라인·블록 수식 | Markdown 요소 |
 |---|---|
@@ -147,7 +148,17 @@ SSE 스트리밍 GIF는 `scripts/capture-sse-gifs.sh`로, 블록 편집 GIF는 `
 | Mermaid 다이어그램 | Prism 신택스 하이라이팅 |
 |---|---|
 | <a href="Docs/screenshots/09-mermaid.png"><img src="Docs/screenshots/09-mermaid.png" alt="mermaid 코드 블록이 공식 Mermaid flowchart로 바뀐 화면" width="360"></a> | <a href="Docs/screenshots/10-highlight.png"><img src="Docs/screenshots/10-highlight.png" alt="Prism이 색을 입힌 swift·bash·json·python 코드 블록" width="360"></a> |
-| `mermaid` 코드 블록을 `MermaidDiagramRenderer`가 공식 Mermaid 다이어그램으로 교체한다. 언어 라벨과 원문 복사 버튼은 그대로 남는다 | `PrismHighlighter`가 문법 16종의 토큰 범위에 `RichMarkdownTheme.syntax` 색을 입힌다. 미지원 언어와 실패는 원문 코드 블록으로 되돌린다 |
+| `mermaid` 코드 블록을 `MermaidDiagramRenderer`가 공식 Mermaid 다이어그램으로 교체한다. 언어 라벨과 원문 복사 버튼은 그대로 남는다(데모는 `showsDiagramControls`를 켜 코드·미리 보기 버튼도 함께 보인다) | `PrismHighlighter`가 문법 16종의 토큰 범위에 `RichMarkdownTheme.syntax` 색을 입힌다. 미지원 언어와 실패는 원문 코드 블록으로 되돌린다 |
+
+| Mermaid 블록 조작 (미리 보기) | Mermaid 블록 조작 (코드) |
+|---|---|
+| <a href="Docs/screenshots/14-mermaid-controls-preview.png"><img src="Docs/screenshots/14-mermaid-controls-preview.png" alt="SwiftUI 렌더러의 mermaid 블록 헤더 오른쪽에 복사·코드·미리 보기 버튼 세 개가 있고, 선택 표시가 된 미리 보기 버튼 아래에 flowchart 다이어그램이 그려진 화면" width="360"></a> | <a href="Docs/screenshots/15-mermaid-controls-source.png"><img src="Docs/screenshots/15-mermaid-controls-source.png" alt="같은 mermaid 블록에서 코드 버튼에 선택 표시가 옮겨 가고, 다이어그램 자리에 flowchart TD로 시작하는 Mermaid 원문이 monospace로 표시된 화면" width="360"></a> |
+| `showsDiagramControls`를 켠 SwiftUI 다이어그램 블록. 헤더에 원문 복사·코드·미리 보기 버튼이 있고 처음에는 미리 보기가 선택돼 다이어그램을 보여 준다 | 코드 버튼을 누르면 같은 자리에서 받은 원문으로 바뀌고 선택 표시가 코드 버튼으로 옮겨 간다. 미리 보기 버튼으로 다이어그램에 돌아온다 |
+
+| 받는 중인 코드 블록 (스트리밍) |
+|---|
+| <a href="Docs/screenshots/16-code-block-receiving.png"><img src="Docs/screenshots/16-code-block-receiving.png" alt="스트리밍이 첫 mermaid 펜스 안쪽까지만 도착한 상태에서, 닫는 펜스가 없는 mermaid 블록이 다이어그램 대신 flowchart TD부터 받은 줄까지의 원문으로 표시되고 헤더에는 복사 버튼만 있는 화면" width="360"></a> |
+| 데모를 `-codeblockReceiving` 실행 인자로 띄워 첫 ` ```mermaid ` 펜스가 닫히기 전에서 자른 원문을 `.richMarkdownStreaming(.default)`로 그린다. 받는 중인 블록은 다이어그램·하이라이트 없이 원문으로 보이고, 닫는 펜스가 오거나 스트림이 끝나면 다이어그램으로 바뀐다 |
 
 ---
 
@@ -217,6 +228,8 @@ struct MessageView: View {
 | API | 설명 |
 |---|---|
 | `RichMarkdownView(markdown:parsesDollarMath:)` | 렌더 뷰. `parsesDollarMath` 기본값 `false` |
+| `.presentingBlocks { info, block in … }` | 최상위 블록마다 조작 UI·레이아웃을 덧붙인다. 아래 «블록 표시 확장» |
+| `RichMarkdownBlockInfo` | `presentingBlocks`가 넘기는 블록 위치·종류·원문 |
 | `.richMarkdownTheme(_:)` | 색·폰트를 바꾸는 View modifier |
 | `RichMarkdownTheme` | 요소별 색 8종 + 폰트 7종 |
 | `RichMarkdownFont` | 폰트 지정값 (서체·Dynamic Type 기준·크기·굵기) |
@@ -253,6 +266,31 @@ LazyVStack(alignment: .leading, spacing: 16) { /* … */ }
     .padding(.horizontal, 16)
     .frame(maxWidth: .infinity)  // 상한에 걸린 열을 가운데로
 ```
+
+**블록 표시 확장.** `presentingBlocks`는 최상위 블록 하나하나를 앱이 감싸게 한다. 블록은 다시
+파싱하지 않고 렌더된 뷰(`block`, `AnyView`)와 블록 정보(`info`)를 함께 받는다. SwiftUI 전용이다.
+
+```swift
+RichMarkdownView(markdown: message)
+    .presentingBlocks { info, block in
+        block
+            .contextMenu {
+                Button("블록 원문 복사") { UIPasteboard.general.string = info.source }
+                if let code = info.codeSource {
+                    Button("코드만 복사") { UIPasteboard.general.string = code }
+                }
+            }
+    }
+```
+
+| `RichMarkdownBlockInfo` | 설명 |
+|---|---|
+| `index` | 문서 안 최상위 블록 순서(0부터) |
+| `isLast` | 마지막 최상위 블록인가. 스트리밍 중에는 아직 자라는 블록이다 |
+| `sourceRangeUTF8` | 블록 원문의 UTF-8 범위(`Range<Int>?`). 입력 제한·정규화를 거친 원문 기준이며 위치를 모르면 `nil` |
+| `kind` | `.text`, `.code(language:fence:)`, `.table(columns:rows:)`, `.math`. `fence`는 `.open`·`.closed`·`.indented` |
+| `source` | `sourceRangeUTF8`가 가리키는 블록 원문. 범위가 없으면 빈 문자열 |
+| `codeSource` | 코드 블록의 본문을 받은 그대로(줄 끝·들여쓰기 유지). 코드 블록이 아니면 `nil` |
 
 ### 스트리밍
 
@@ -303,6 +341,15 @@ var body: some View {
 아직 닫히지 않은 `**`·백틱·`\(`(dollar 옵션이면 `$`) opener는 closer가 올 때까지 숨긴다.
 스트림이 끝나면 `nil`을 넘겨 원래 렌더로 돌린다. UIKit은 `RichMarkdownUIView.streaming`이 같은
 역할이며, 스트리밍 중에는 같은 종류의 텍스트 블록을 새로 만들지 않고 내용만 바꾼다.
+
+**받는 중인 코드 블록은 원문으로 그린다.** 코드 블록의 펜스가 아직 열려 있고(닫는 ` ``` `가
+오지 않음) 그 블록이 스트리밍 꼬리(마지막 블록)이면 받는 중으로 본다. 받는 중인 블록은 다이어그램
+렌더러와 하이라이터를 쓰지 않고 plain 원문을 그리며, 헤더의 언어 라벨과 복사 버튼은 남는다.
+본문이 tick마다 바뀌는 동안 Mermaid를 다시 그리거나 색을 다시 계산하지 않기 위해서다. 펜스가
+닫히거나 스트림이 끝나 `nil`을 넘기면 다이어그램·하이라이트로 바뀐다. 스트리밍 옵션 없이 그린
+정적 문서의 닫히지 않은 펜스는 더 자라지 않으므로 지금처럼 다이어그램·하이라이트를 쓴다.
+SwiftUI(`.richMarkdownStreaming`)와 UIKit(`RichMarkdownUIView.streaming`)이 같은 규칙을 쓴다.
+[스크린샷](#스크린샷)의 «받는 중인 코드 블록»이 이 상태다.
 
 누적 갱신(새 문자열이 이전 문자열의 확장)에서는 새 parse가 게시될 때까지 **이전
 렌더를 유지한다** — 갱신마다 원문 텍스트로 되돌아가는 플래시가 없다. 같은 뷰에
@@ -537,6 +584,21 @@ let view = RichMarkdownUIView(markdown: message)
 view.codeBlocks = options
 ```
 
+**다이어그램 블록 조작 버튼 (SwiftUI 전용).** `showsDiagramControls`를 켜면 SwiftUI 다이어그램 블록
+헤더에 원문 복사·코드·미리 보기 버튼 세 개가 생긴다. 기본값은 꺼짐이고, 켰을 때 처음 모드는
+미리 보기(다이어그램)다. 코드 버튼은 같은 자리에 원문을, 미리 보기 버튼은 다이어그램을 보여 주며
+선택한 버튼은 VoiceOver에 선택 상태로 알린다. UIKit `RichMarkdownUIView`는 이 값을 쓰지 않고
+지금처럼 복사 버튼만 둔다. 받는 중인 블록(«스트리밍» 절)은 다이어그램이 아니라서 버튼이 나오지 않는다.
+
+```swift
+RichMarkdownView(markdown: message)
+    .richMarkdownCodeBlocks(.init(
+        highlighter: PrismHighlighter.shared,
+        diagram: MermaidDiagramRenderer.shared,
+        showsDiagramControls: true
+    ))
+```
+
 둘 중 하나만 넣어도 된다. `PrismHighlighter`는 번들에 고정한 Prism 1.30.0을
 JavaScriptCore에서 실행하고(WebView를 쓰지 않는다), `MermaidDiagramRenderer`는 번들에
 고정한 공식 Mermaid 11.17.2를 `WKWebView`에서 실행한다. 둘 다 런타임 다운로드가 없다.
@@ -679,7 +741,10 @@ UIKit 화면 2개가 함께 들어 있다.
 - **코드 블록 확장 (Mermaid · Prism)** — 같은 원문에 `RichMarkdownCodeBlockOptions`를
   주입해 ` ```mermaid ` 블록의 다이어그램 교체와 Prism 하이라이팅을 함께 본다.
   상단 세그먼트로 SwiftUI·UIKit 렌더러를 바꾸고, 우측 상단 메뉴의 토글로 두 확장을
-  각각 꺼서 라이브러리 기본 코드 블록으로 돌아가는 것을 확인한다.
+  각각 꺼서 라이브러리 기본 코드 블록으로 돌아가는 것을 확인한다. SwiftUI 렌더러는
+  `showsDiagramControls`를 켜 Mermaid 블록 헤더에 복사·코드·미리 보기 버튼을 두며, 같은 메뉴에서 끌 수 있다.
+  `-codeblockReceiving` launch argument로 띄우면 첫 ` ```mermaid ` 펜스가 닫히기 전에서 자른 원문을
+  스트리밍 옵션을 켠 채 그려, 받는 중인 코드 블록이 두 렌더러에서 원문으로 보이는 것을 확인한다.
 
 ---
 
