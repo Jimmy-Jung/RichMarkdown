@@ -3,9 +3,10 @@
 [![Swift 6.0](https://img.shields.io/badge/Swift-6.0-orange.svg)](https://swift.org)
 [![Platform](https://img.shields.io/badge/platform-iOS%2016%2B-lightgrey.svg)](https://developer.apple.com/ios/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.10.0%20beta-yellow.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.10.1%20beta-yellow.svg)](CHANGELOG.md)
 
-> **0.10.0 beta** — 검증 보강 릴리스. 공용 fixture·퍼즈·실기기 벤치마크·정적 분석을 코드와 CI에 넣고, 검증이 찾은 결함을 모두 고쳤다
+> **0.10.1 beta** — 블록 표시 확장(`presentingBlocks`·`RichMarkdownBlockInfo`, 다이어그램 블록 조작 버튼), 받는 중인 코드 블록의 plain 표시,
+> 문단 중간 `\[...\]` 표시 수식 조판, 20 Hz 스트리밍 경로 개선. 0.10.0은 검증 보강 릴리스다
 > ([검증 보고서](Docs/report/verification/README.md)).
 > 0.9.0부터 수식 엔진을 iOS·Android 공통 native [RaTeX](https://github.com/erweixin/RaTeX)
 > `0.1.14`와 KaTeX 서체로 통일했다. `\underbrace`·`array` 복합 수식을 지원한다. SwiftMath 의존성과
@@ -29,6 +30,14 @@ generation 관리를 공유한다.
 - 스트리밍 입력(최신 전체 `String`)을 전제로 설계했다. coalescing + latest-wins.
 - 시스템 텍스트 선택, Dynamic Type, VoiceOver, light/dark를 그대로 따른다
   (선택 예외 한 건은 [알려진 제약](#알려진-제약) 참고).
+
+## 0.10.1 베타 핵심
+
+- `RichMarkdownView.presentingBlocks(_:)`로 최상위 블록마다 복사 버튼 같은 조작 UI를 덧붙인다. 블록 정보(`RichMarkdownBlockInfo`)에 원문 범위·종류·펜스 상태가 담겨 다시 파싱할 필요가 없다.
+- `RichMarkdownCodeBlockOptions.showsDiagramControls`를 켜면 SwiftUI 다이어그램 블록에 원문 복사와 코드·미리 보기 전환을 표시한다.
+- 스트리밍으로 받는 중인 코드 블록은 펜스가 닫히거나 스트림이 끝날 때까지 다이어그램·하이라이트 없이 plain으로 그린다.
+- `\[...\]`가 문단 중간에 있어도 표시 수식으로 조판하고 앞뒤 본문은 별도 문단으로 보존한다.
+- 공개 API는 추가만 있다. 0.10.0을 쓰는 앱은 코드 변경 없이 올릴 수 있다.
 
 ## 0.10.0 베타 핵심
 
@@ -169,7 +178,7 @@ SSE 스트리밍 GIF는 `scripts/capture-sse-gifs.sh`로, 블록 편집 GIF는 `
 ```swift
 dependencies: [
     // 0.x 베타는 minor 버전에서도 공개 API가 바뀔 수 있으므로 minor로 고정한다.
-    .package(url: "https://github.com/Jimmy-Jung/RichMarkdown.git", .upToNextMinor(from: "0.10.0")),
+    .package(url: "https://github.com/Jimmy-Jung/RichMarkdown.git", .upToNextMinor(from: "0.10.1")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: ["RichMarkdown"]),

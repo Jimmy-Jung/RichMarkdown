@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-02
+
+블록 표시 확장 릴리스다. 앱이 최상위 블록마다 조작 UI를 덧붙일 수 있게 하고, 받는 중인 코드 블록과 문단 중간 표시 수식의 표시를 정리했다.
+20 Hz 스트리밍 경로 개선도 함께 담는다. 공개 API는 추가만 있으므로 0.10.0을 쓰는 앱은 코드 변경 없이 올릴 수 있다.
+
 ### 추가
 
 - `RichMarkdownView.presentingBlocks(_:)`와 `RichMarkdownBlockInfo`. 앱이 최상위 블록마다 다시 파싱하지 않고 조작 UI·레이아웃을 덧붙인다.
@@ -565,7 +570,10 @@ SwiftUI 렌더러(`LatexMarkdownView`)는 이번 변경에 포함되지 않는�
 - iOS 16은 배포 대상으로 선언했지만 실행 검증된 최소 runtime은 iOS 18.6 simulator다
 - 표, 원격 이미지, 신택스 하이라이팅, macOS UI는 이 버전의 비목표다
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.9.0...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.10.1...HEAD
+[0.10.1]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.1
+[0.10.0]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.0
+[0.9.1]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.9.1
 [0.9.0]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.9.0
 [0.8.0]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.8.0
 [0.7.2]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.7.2
