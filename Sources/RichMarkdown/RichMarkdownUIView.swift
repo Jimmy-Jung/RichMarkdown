@@ -412,7 +412,7 @@ public final class RichMarkdownUIView: UIView {
             )
             return true
 
-        case (.codeBlock(let previousLanguage, _), .codeBlock(let language, let code))
+        case (.codeBlock(let previousLanguage, _, _), .codeBlock(let language, let code, _))
             where previousLanguage == language:
             return updateCodeBlock(view, language: language, code: code)
 
@@ -703,7 +703,7 @@ public final class RichMarkdownUIView: UIView {
             view.accessibilityTraits.insert(.header)
             return view
 
-        case .codeBlock(let language, let code):
+        case .codeBlock(let language, let code, _):
             return codeBlockView(language: language, code: code)
 
         case .blockMath(let segment):

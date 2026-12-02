@@ -15,13 +15,17 @@ public struct RichMarkdownCodeBlockOptions: Sendable, Equatable {
     public var highlighter: (any RichMarkdownSyntaxHighlighting)?
     /// 담당 언어의 코드 블록을 다이어그램 뷰로 대체한다.
     public var diagram: (any RichMarkdownDiagramRendering)?
+    /// SwiftUI 다이어그램 블록에 원문 전환과 전체 화면 미리 보기를 표시한다.
+    public var showsDiagramControls: Bool
 
     public init(
         highlighter: (any RichMarkdownSyntaxHighlighting)? = nil,
-        diagram: (any RichMarkdownDiagramRendering)? = nil
+        diagram: (any RichMarkdownDiagramRendering)? = nil,
+        showsDiagramControls: Bool = false
     ) {
         self.highlighter = highlighter
         self.diagram = diagram
+        self.showsDiagramControls = showsDiagramControls
     }
 
     /// 아무 확장도 걸지 않은 기본값.
@@ -39,6 +43,7 @@ public struct RichMarkdownCodeBlockOptions: Sendable, Equatable {
     /// (JSContext, 이미지 캐시)는 값 비교 대상이 아니다.
     public static func == (lhs: RichMarkdownCodeBlockOptions, rhs: RichMarkdownCodeBlockOptions) -> Bool {
         lhs.highlighter === rhs.highlighter && lhs.diagram === rhs.diagram
+            && lhs.showsDiagramControls == rhs.showsDiagramControls
     }
 }
 

@@ -8,10 +8,13 @@ import RichMarkdownCore
 ///     .richMarkdownTheme(.default)
 /// ```
 public struct RichMarkdownView: View {
+    public static var maximumInputUTF8Bytes: Int { InputLimits.maxInputUTF8Bytes }
+
     /// public ingress에서 한 번 제한한 canonical 입력. 원문 전체를 View 수명 동안
     /// 보관하지 않아 large markdown이 SwiftUI state에 남지 않는다.
     private let boundedMarkdown: InputLimits.BoundedInput
     private let dollarMath: LatexDollarMathOptions
+    private var blockPresentation: RichMarkdownBlockPresentation?
 
     @StateObject private var model = RichMarkdownRenderModel()
     @Environment(\.richMarkdownTheme) private var theme
@@ -36,6 +39,15 @@ public struct RichMarkdownView: View {
     public init(markdown: String, dollarMath: LatexDollarMathOptions) {
         self.boundedMarkdown = InputLimits.bound(markdown)
         self.dollarMath = dollarMath
+    }
+
+    /// Adds host controls and layout around each top-level block without parsing it again.
+    public func presentingBlocks<Content: View>(
+        @ViewBuilder _ presentation: @escaping @MainActor (RichMarkdownBlockInfo, AnyView) -> Content
+    ) -> Self {
+        var view = self
+        view.blockPresentation = { info, block in AnyView(presentation(info, block)) }
+        return view
     }
 
     public var body: some View {
@@ -69,8 +81,13 @@ public struct RichMarkdownView: View {
             let tail = streaming.map {
                 RichMarkdownStreamingTailContext(options: $0, dollarMath: dollarMath)
             }
-            RichMarkdownDocumentView(document: document, images: images, tail: tail, probe: probe)
-                .equatable()
+            if let blockPresentation, let source = model.parseIdentity?.markdown {
+                RichMarkdownDocumentView(document: document, images: images, tail: tail, probe: probe,
+                                         source: source, blockPresentation: blockPresentation)
+            } else {
+                RichMarkdownDocumentView(document: document, images: images, tail: tail, probe: probe)
+                    .equatable()
+            }
         } else {
             // Request가 입력을 제한해 보관하므로 raw markdown을 UI에 직접 전달하지 않는다.
             Text(request.markdown)
@@ -140,6 +157,75 @@ private enum TextColorRGBA {
 
 // MARK: - Document
 
+/// Source offsets are relative to the bounded, normalized Markdown that produced the displayed block.
+public struct RichMarkdownBlockInfo: Sendable {
+    public enum Kind: Sendable, Equatable {
+        case text
+        case code(language: String?, fence: Fence)
+        case table(columns: Int, rows: Int)
+        case math
+    }
+
+    public enum Fence: Sendable, Equatable {
+        case open, closed, indented
+    }
+
+    public let index: Int
+    public let isLast: Bool
+    public let sourceRangeUTF8: Range<Int>?
+    public let kind: Kind
+    private let documentSource: String
+    private let parsedCode: String?
+
+    public var source: String {
+        sourceRangeUTF8.map {
+            String(decoding: documentSource.utf8.dropFirst($0.lowerBound).prefix($0.count), as: UTF8.self)
+        } ?? ""
+    }
+
+    /// Fenced code as received, including original line endings and indentation.
+    public var codeSource: String? {
+        guard case .code(_, let fence) = kind else { return nil }
+        return Self.fencedBody(in: source, fence: fence) ?? parsedCode
+    }
+
+    fileprivate init(index: Int, isLast: Bool, range: Range<Int>?, documentSource: String, block: ParsedBlock) {
+        self.index = index
+        self.isLast = isLast
+        self.sourceRangeUTF8 = range
+        self.documentSource = documentSource
+        if case .codeBlock(_, let code, _) = block { parsedCode = code } else { parsedCode = nil }
+        switch block {
+        case .codeBlock(let language, _, let fence):
+            let status: Fence
+            switch fence {
+            case .open: status = .open
+            case .closed: status = .closed
+            case .indented: status = .indented
+            }
+            kind = .code(language: language, fence: status)
+        case .table(let table):
+            kind = .table(columns: table.header.count, rows: table.rows.count)
+        case .blockMath:
+            kind = .math
+        default:
+            kind = .text
+        }
+    }
+
+    private static func fencedBody(in source: String, fence: Fence) -> String? {
+        guard fence != .indented else { return nil }
+        guard let openerEnd = source.firstIndex(where: \.isNewline) else { return nil }
+        let begin = source.index(after: openerEnd)
+        guard fence == .closed, let closerStart = source.lastIndex(where: \.isNewline) else {
+            return String(source[begin...])
+        }
+        return String(source[begin..<source.index(after: closerStart)])
+    }
+}
+
+private typealias RichMarkdownBlockPresentation = @MainActor (RichMarkdownBlockInfo, AnyView) -> AnyView
+
 /// 모델이 게시한 문서의 블록 목록. 입력이 문서·이미지·tail 문맥뿐이라 markdown만 바뀐 상위
 /// 갱신(스트리밍 tick의 parse 전 갱신)에서는 값이 같아 body를 다시 평가하지 않는다.
 struct RichMarkdownDocumentView: View {
@@ -149,20 +235,43 @@ struct RichMarkdownDocumentView: View {
     /// 테스트 관측점. `==`에 넣지 않는다. environment로 읽지 않고 상위가 넘겨 이 뷰의 의존을
     /// 문서 입력으로만 둔다.
     var probe: RichMarkdownBodyProbe? = nil
+    var source: String? = nil
+    fileprivate var blockPresentation: RichMarkdownBlockPresentation? = nil
+
+    private enum BlockID: Hashable {
+        case sourceOffset(Int)
+        case index(Int)
+    }
+
+    private struct Item: Identifiable {
+        let id: BlockID
+        let index: Int
+        let block: ParsedBlock
+        let range: Range<Int>?
+    }
 
     var body: some View {
         let _ = probe?.didEvaluateDocument()
         let lastIndex = document.blocks.count - 1
         VStack(alignment: .leading, spacing: 12) {
-            // identity는 렌더 시점의 위치 + content digest. 편집 사이 영속성은 약속하지 않는다.
-            // `.equatable()`: 새 문서가 게시돼도 값이 같은 블록은 body를 다시 평가하지 않는다.
-            ForEach(Array(document.blocks.enumerated()), id: \.offset) { offset, block in
-                RichMarkdownBlockView(
-                    block: block,
+            ForEach(document.blocks.enumerated().map { index, block in
+                let range = document.blockSourceRanges.indices.contains(index) ? document.blockSourceRanges[index] : nil
+                return Item(id: range.map { .sourceOffset($0.lowerBound) } ?? .index(index),
+                            index: index, block: block, range: range)
+            }) { item in
+                let block = RichMarkdownBlockView(
+                    block: item.block,
                     images: images,
-                    tail: offset == lastIndex ? tail : nil
+                    tail: item.index == lastIndex ? tail : nil
                 )
                 .equatable()
+                if let blockPresentation, let source {
+                    blockPresentation(.init(index: item.index, isLast: item.index == lastIndex,
+                                            range: item.range, documentSource: source,
+                                            block: item.block), AnyView(block))
+                } else {
+                    block
+                }
             }
         }
     }
@@ -229,8 +338,8 @@ struct RichMarkdownBlockView: View {
             InlineRunsText(runs: runs, images: images, font: theme.headingFont(level: level), tail: tail)
                 .accessibilityAddTraits(.isHeader)
 
-        case .codeBlock(let language, let code):
-            CodeBlockView(language: language, code: code)
+        case .codeBlock(let language, let code, let fence):
+            CodeBlockView(language: language, code: code, isFenceOpen: fence == .open)
 
         case .blockMath(let segment):
             BlockMathView(segment: segment, rendered: images[segment])
@@ -754,6 +863,7 @@ struct BlockMathView: View {
 struct CodeBlockView: View {
     let language: String?
     let code: String
+    var isFenceOpen = false
     @Environment(\.richMarkdownTheme) private var theme
     @Environment(\.richMarkdownCodeBlocks) private var codeBlocks
 
@@ -775,7 +885,16 @@ struct CodeBlockView: View {
         let spans: [RichMarkdownHighlightSpan]
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        let diagram = isFenceOpen ? nil : codeBlocks.diagramRenderer(for: language)
+        if let diagram, let language, codeBlocks.showsDiagramControls {
+            DiagramCodeBlockView(language: language, source: code, diagram: diagram)
+        } else {
+            standardBlock(diagram: diagram)
+        }
+    }
+
+    private func standardBlock(diagram: (any RichMarkdownDiagramRendering)?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Text(language ?? "code")
@@ -789,7 +908,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 12)
             .background(theme.codeHeaderBackground)
 
-            blockBody(diagram: codeBlocks.diagramRenderer(for: language))
+            blockBody(diagram: diagram)
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -818,7 +937,7 @@ struct CodeBlockView: View {
     }
 
     private var highlightRequest: HighlightRequest {
-        HighlightRequest(code: code, language: language, highlighter: codeBlocks.highlighter)
+        HighlightRequest(code: code, language: language, highlighter: isFenceOpen ? nil : codeBlocks.highlighter)
     }
 
     private func attributedCode(for request: HighlightRequest) -> AttributedString {
@@ -840,6 +959,111 @@ struct CodeBlockView: View {
         // 미지원 언어·실패는 빈 배열이다. 그대로 plain을 유지한다.
         guard !Task.isCancelled, request == highlightRequest else { return }
         highlight = HighlightState(request: request, spans: spans)
+    }
+}
+
+private struct DiagramCodeBlockView: View {
+    private enum Mode: Hashable {
+        case source, preview
+    }
+
+    let language: String
+    let source: String
+    let diagram: any RichMarkdownDiagramRendering
+    @Environment(\.richMarkdownTheme) private var theme
+    @State private var mode: Mode = .preview
+    @State private var fullScreenMode: Mode = .preview
+    @State private var showsFullScreen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(language)
+                    .richMarkdownFont(theme.codeLabelFont)
+                    .foregroundStyle(theme.textColor)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                modePicker($mode)
+                switch mode {
+                case .source:
+                    CopyButton(text: source, accessibilityLabel: "코드 복사")
+                case .preview:
+                    Button {
+                        fullScreenMode = .preview
+                        showsFullScreen = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .foregroundStyle(theme.textColor)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("다이어그램 전체 화면")
+                    .accessibilityIdentifier("rich-markdown.diagram.open-full-screen")
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(theme.codeHeaderBackground)
+
+            content(for: mode)
+                .background(theme.codeBlockBackground)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .fullScreenCover(isPresented: $showsFullScreen) { fullScreen }
+    }
+
+    private func modePicker(_ selection: Binding<Mode>) -> some View {
+        Picker("다이어그램 표시", selection: selection) {
+            Text("코드").tag(Mode.source)
+            Text("미리 보기").tag(Mode.preview)
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func content(for mode: Mode) -> some View {
+        switch mode {
+        case .source:
+            ScrollView(.horizontal) {
+                Text(verbatim: source)
+                    .richMarkdownFont(theme.codeFont)
+                    .foregroundStyle(theme.textColor)
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+        case .preview:
+            diagram.makeSwiftUIView(source: source, theme: theme)
+        }
+    }
+
+    private var fullScreen: some View {
+        NavigationStack {
+            GeometryReader { geometry in
+                ScrollView {
+                    content(for: fullScreenMode)
+                        .frame(maxWidth: .infinity,
+                               minHeight: fullScreenMode == .preview ? geometry.size.height : nil)
+                }
+            }
+            .background(theme.codeBlockBackground)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { showsFullScreen = false }
+                        .accessibilityIdentifier("rich-markdown.diagram.close-full-screen")
+                }
+                ToolbarItem(placement: .principal) {
+                    modePicker($fullScreenMode)
+                }
+                if fullScreenMode == .source {
+                    ToolbarItem(placement: .primaryAction) {
+                        CopyButton(text: source, accessibilityLabel: "코드 복사")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -877,6 +1101,7 @@ struct CopyButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(copied ? "복사됨" : "")
         // ponytail: 체크 표시는 다시 누를 때까지 유지한다. 타이머 기반 자동 복귀는
         // XCUITest의 "wait for app to idle"을 붙잡아 UI 테스트를 느리게 만든다.
     }

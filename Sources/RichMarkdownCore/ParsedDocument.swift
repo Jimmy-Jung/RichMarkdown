@@ -3,11 +3,18 @@ import Foundation
 /// RichMarkdownCore의 package-private 내부 모델. 공개 AST product가 아니다 (DEVELOPMENT.md §1 비목표).
 package struct ParsedDocument: Sendable, Hashable {
     package var blocks: [ParsedBlock]
+    package var blockSourceRanges: [Range<Int>?]
     package var wasTruncated: Bool
     package var diagnostics: [MathDiagnostic]
 
-    package init(blocks: [ParsedBlock], wasTruncated: Bool = false, diagnostics: [MathDiagnostic] = []) {
+    package init(
+        blocks: [ParsedBlock],
+        blockSourceRanges: [Range<Int>?] = [],
+        wasTruncated: Bool = false,
+        diagnostics: [MathDiagnostic] = []
+    ) {
         self.blocks = blocks
+        self.blockSourceRanges = blockSourceRanges
         self.wasTruncated = wasTruncated
         self.diagnostics = diagnostics
     }
@@ -54,13 +61,19 @@ package struct ParsedDocument: Sendable, Hashable {
 package enum ParsedBlock: Sendable, Hashable {
     case paragraph([InlineRun])
     case heading(level: Int, runs: [InlineRun])
-    case codeBlock(language: String?, code: String)
+    case codeBlock(language: String?, code: String, fence: ParsedCodeFence = .indented)
     case blockMath(MathSegment)
     case blockQuote([ParsedBlock])
     case unorderedList(items: [[ParsedBlock]])
     case orderedList(start: Int, items: [[ParsedBlock]])
     case table(ParsedTable)
     case thematicBreak
+}
+
+package enum ParsedCodeFence: Sendable, Hashable {
+    case open
+    case closed
+    case indented
 }
 
 package struct ParsedTable: Sendable, Hashable {

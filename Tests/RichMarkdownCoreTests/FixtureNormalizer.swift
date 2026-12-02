@@ -68,7 +68,7 @@ enum FixtureNormalizer {
         case .heading(let level, let runs):
             object["level"] = level
             object["runs"] = runs.map(run)
-        case .codeBlock(let language, let code):
+        case .codeBlock(let language, let code, _):
             object["lang"] = language ?? NSNull()
             object["code"] = code
         case .blockMath(let segment):
@@ -146,7 +146,7 @@ enum FixtureNormalizer {
         blocks.map { block -> String in
             switch block {
             case .paragraph(let runs), .heading(_, let runs): runs.map(plainText).joined()
-            case .codeBlock(_, let code): code
+            case .codeBlock(_, let code, _): code
             case .blockMath(let segment): segment.source
             case .blockQuote(let children): plainText(children)
             case .unorderedList(let items), .orderedList(_, let items): items.map(plainText).joined(separator: "\n")

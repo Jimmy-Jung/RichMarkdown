@@ -1,7 +1,7 @@
 import Foundation
 import Markdown
 
-/// 2-pass 파이프라인 (DEVELOPMENT.md §3):
+/// 파싱 파이프라인 (DEVELOPMENT.md §3):
 /// 사전 byte 상한 → 1차 파싱(금지 범위/paragraph 수집) → 원문 수식 스캔
 /// → byte-length-preserving mask → 2차 파싱 → ParsedDocument.
 package enum RichMarkdownParser {
@@ -37,23 +37,33 @@ package enum RichMarkdownParser {
         let bytes = Array(text.utf8)
         let lineMap = UTF8LineMap(utf8: bytes)
 
+        let firstPass = Document(parsing: text, options: Self.parseOptions)
         let scan = scanMath(
-            text: text,
+            document: firstPass,
             bytes: bytes,
             lineMap: lineMap,
             dollarMath: dollarMath
         )
 
-        // 보호 버퍼로 2차 파싱. byte 길이가 같아 range를 원문에 그대로 쓴다.
+        // 수식으로 가릴 범위가 없으면 첫 AST를 재사용한다.
         let masked = MathProtector.protect(bytes: bytes, spans: scan.spans)
-        let secondPass = Document(parsing: String(decoding: masked, as: UTF8.self), options: Self.parseOptions)
+        let document = scan.spans.isEmpty
+            ? firstPass
+            : Document(parsing: String(decoding: masked, as: UTF8.self), options: Self.parseOptions)
 
-        let shift = InlineColumnShift(document: secondPass, lineMap: lineMap, bytes: bytes, parsedBytes: masked)
+        let shift = InlineColumnShift(document: document, lineMap: lineMap, bytes: bytes, parsedBytes: masked)
         let builder = ModelBuilder(originalBytes: bytes, maskedBytes: masked, lineMap: lineMap, shift: shift, spans: scan.spans)
-        let blocks = builder.convertBlocks(secondPass.blockChildren)
+        var blocks: [ParsedBlock] = []
+        var blockSourceRanges: [Range<Int>?] = []
+        for child in document.blockChildren {
+            guard let block = builder.convert(block: child) else { continue }
+            blocks.append(block)
+            blockSourceRanges.append(utf8Range(of: child, lineMap: lineMap, shift: nil))
+        }
 
         return ParsedDocument(
             blocks: blocks,
+            blockSourceRanges: blockSourceRanges,
             wasTruncated: boundedInput.wasTruncated,
             diagnostics: scan.diagnostics
         )
@@ -86,7 +96,7 @@ package enum RichMarkdownParser {
 
         let bytes = Array(markdown.utf8)
         let scan = scanMath(
-            text: markdown,
+            document: Document(parsing: markdown, options: Self.parseOptions),
             bytes: bytes,
             lineMap: UTF8LineMap(utf8: bytes),
             dollarMath: dollarMath,
@@ -96,16 +106,15 @@ package enum RichMarkdownParser {
     }
 
     private static func scanMath(
-        text: String,
+        document: Document,
         bytes: [UInt8],
         lineMap: UTF8LineMap,
         dollarMath: DollarMathOptions,
         additionalForbiddenRanges: [Range<Int>] = []
     ) -> MathScanner.Result {
         // 1차 파싱은 code/HTML/link/image 금지 문맥과 paragraph 범위만 수집한다.
-        let firstPass = Document(parsing: text, options: Self.parseOptions)
-        var collector = Pass1Collector(lineMap: lineMap, document: firstPass, bytes: bytes)
-        collector.visit(firstPass)
+        var collector = Pass1Collector(lineMap: lineMap, document: document, bytes: bytes)
+        collector.visit(document)
         collector.forbiddenRanges.append(contentsOf: additionalForbiddenRanges)
 
         return MathScanner(
@@ -305,7 +314,39 @@ private struct ModelBuilder {
         let language = code.language?.trimmingCharacters(in: .whitespaces)
         var body = code.code
         if body.hasSuffix("\n") { body.removeLast() }
-        return .codeBlock(language: (language?.isEmpty ?? true) ? nil : language, code: body)
+        return .codeBlock(language: (language?.isEmpty ?? true) ? nil : language, code: body, fence: fence(of: code))
+    }
+
+    private func fence(of code: CodeBlock) -> ParsedCodeFence {
+        guard let range = code.range,
+              let start = lineMap.offset(line: range.lowerBound.line, column: range.lowerBound.column),
+              let openingEnd = lineMap.lineEnd(range.lowerBound.line), start < openingEnd,
+              let marker = originalBytes[start..<openingEnd].first, marker == 0x60 || marker == 0x7E
+        else { return .indented }
+        let opening = originalBytes[start..<openingEnd]
+        let length = opening.prefix { $0 == marker }.count
+        guard length >= 3 else { return .indented }
+        // Indented code can start with literal fence markers. Its first source line is also its first code line.
+        let firstCodeLine = code.code.prefix { !$0.isNewline }
+        if firstCodeLine.utf8.elementsEqual(opening) { return .indented }
+        guard range.upperBound.line > range.lowerBound.line,
+              let closingStart = lineMap.lineStart(range.upperBound.line),
+              let closingEnd = lineMap.lineEnd(range.upperBound.line), closingStart < closingEnd
+        else { return .open }
+        let closing = originalBytes[closingStart..<closingEnd]
+        let openingLineStart = lineMap.lineStart(range.lowerBound.line) ?? start
+        let quoteCount = originalBytes[openingLineStart..<start].filter { $0 == 0x3E }.count
+        let prefix = closing.prefix { $0 == 0x20 || $0 == 0x09 || $0 == 0x3E }
+        guard prefix.filter({ $0 == 0x3E }).count == quoteCount else { return .open }
+        if code.parent is Document, prefix.count > 3 || prefix.contains(0x09) { return .open }
+        let candidate = closing.dropFirst(prefix.count)
+        let matched = candidate.prefix { $0 == marker }.count
+        guard matched >= length,
+              candidate.dropFirst(matched).allSatisfy({ $0 == 0x20 || $0 == 0x09 })
+        else { return .open }
+        // A marker that was too deeply indented remains a content line in the AST.
+        let contentLines = code.code.utf8.lazy.filter { $0 == 0x0A }.count
+        return range.upperBound.line - range.lowerBound.line > contentLines ? .closed : .open
     }
 
     private func convertListItems(_ items: LazyMapSequence<MarkupChildren, ListItem>) -> [[ParsedBlock]] {

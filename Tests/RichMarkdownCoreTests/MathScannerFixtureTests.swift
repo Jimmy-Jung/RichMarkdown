@@ -249,7 +249,7 @@ import Testing
         let doc = parse("```\n\\(x\\)\n```")
         #expect(doc.allMathSegments.isEmpty)
         #expect(doc.blocks.contains {
-            if case .codeBlock(_, #"\(x\)"#) = $0 { return true } else { return false }
+            if case .codeBlock(_, #"\(x\)"#, _) = $0 { return true } else { return false }
         })
     }
 
@@ -456,7 +456,7 @@ import Testing
         let doc = parse(markdown)
         #expect(!doc.wasTruncated)
         #expect(doc.blocks.contains { block in
-            if case .codeBlock(_, let code) = block {
+            if case .codeBlock(_, let code, _) = block {
                 return code == quoteLikeCode
             }
             return false
@@ -497,7 +497,7 @@ import Testing
         #expect(document.allMathSegments.map(\.latex) == ["x_[i]"])
         #expect(plainText(of: firstParagraphRuns(document)) == "앞🙂")
         #expect(document.blocks.contains {
-            if case .codeBlock(_, let code) = $0 { return code == #"\(code\)"# }
+            if case .codeBlock(_, let code, _) = $0 { return code == #"\(code\)"# }
             return false
         })
     }
@@ -550,7 +550,7 @@ import Testing
         #expect(text == ["# 제목", "- 목록", "1. 번호", "> 인용", "마지막"])
         #expect(blocks.count == 6)
         #expect(blocks.contains {
-            if case .codeBlock(let language, let body) = $0 { return language == "swift" && body == code }
+            if case .codeBlock(let language, let body, _) = $0 { return language == "swift" && body == code }
             return false
         })
     }

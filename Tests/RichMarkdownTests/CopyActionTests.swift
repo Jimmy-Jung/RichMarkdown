@@ -28,7 +28,7 @@ import UIKit
         )
         var copiedCode: String?
         for block in document.blocks {
-            if case .codeBlock(_, let code) = block { copiedCode = code }
+            if case .codeBlock(_, let code, _) = block { copiedCode = code }
         }
         let code = try? #require(copiedCode)
         CopyButton.copy(code ?? "", to: pasteboard)
