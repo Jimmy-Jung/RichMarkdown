@@ -332,7 +332,7 @@ public final class RichMarkdownUIView: UIView {
             if index < reusable.count {
                 let previous = reusable[index]
                 if previous.block == block, previous.mathImageCount == mathCount,
-                   previous.tail == tail || Self.ignoresStreamingTail(block) {
+                   previous.tail == tail || Self.ignoresStreamingTail(block, view: previous.view, tail: tail) {
                     rendered.append(previous)
                     if stablePrefix { stableCount += 1 }
                     continue
@@ -373,12 +373,23 @@ public final class RichMarkdownUIView: UIView {
         return updatedInPlace || hierarchyChanged
     }
 
-    /// 꼬리 표시(마지막 글자 페이드·미닫힌 강조 숨김)를 쓰지 않는 블록. 스트림이 끝나 tail만 바뀐 경우
-    /// 손대지 않는다 — 코드 블록은 다시 만들면 하이라이트를 다시 돌리고 다이어그램은 WKWebView를 새로 띄운다.
-    /// 표 셀·블록 수식·구분선은 tail을 받지 않는다.
-    private static func ignoresStreamingTail(_ block: ParsedBlock) -> Bool {
+    /// tail만 바뀐 경우(스트림 종료, 뒤에 블록이 붙음) `view`를 그대로 둬도 되는 블록인가.
+    ///
+    /// 표 셀·블록 수식·구분선은 꼬리 표시(마지막 글자 페이드·미닫힌 강조 숨김)를 받지 않는다.
+    /// 코드 블록은 수신 상태가 그대로일 때만이다 — 다시 만들면 하이라이트를 다시 돌리고 다이어그램은
+    /// WKWebView를 새로 띄운다. 수신 상태가 바뀌었으면(스트림이 끝나거나 tail에서 벗어남) 수신 중에 만든
+    /// plain 본문을 다이어그램·하이라이트로 바꿔야 한다. 중첩 블록은 이전 tail을 보관하지 않으므로 뷰가
+    /// 기록한 상태(`CodeBlockContainerView.isReceiving`)와 비교한다.
+    private static func ignoresStreamingTail(
+        _ block: ParsedBlock,
+        view: UIView,
+        tail: RichMarkdownStreamingOptions?
+    ) -> Bool {
         switch block {
-        case .codeBlock, .table, .blockMath, .thematicBreak:
+        case .codeBlock(_, _, let fence):
+            guard let container = view as? CodeBlockContainerView else { return false }
+            return container.isReceiving == fence.isReceiving(hasStreamingTail: tail != nil)
+        case .table, .blockMath, .thematicBreak:
             return true
         case .paragraph, .heading, .blockQuote, .unorderedList, .orderedList:
             return false
@@ -412,9 +423,14 @@ public final class RichMarkdownUIView: UIView {
             )
             return true
 
-        case (.codeBlock(let previousLanguage, _, _), .codeBlock(let language, let code, _))
+        case (.codeBlock(let previousLanguage, _, _), .codeBlock(let language, let code, let fence))
             where previousLanguage == language:
-            return updateCodeBlock(view, language: language, code: code)
+            return updateCodeBlock(
+                view,
+                language: language,
+                code: code,
+                isReceiving: fence.isReceiving(hasStreamingTail: tail != nil)
+            )
 
         case (.table(let previousTable), .table(let table)):
             return updateTable(view, from: previousTable, to: table, images: images)
@@ -452,8 +468,9 @@ public final class RichMarkdownUIView: UIView {
         for (index, (old, new)) in zip(previous, children).enumerated() {
             let isLast = index == children.count - 1
             // 값이 같고 수식 hydration도 그대로인 자식은 바뀔 수 있는 것이 없다. 마지막 자식은 tail
-            // 표시가, 직전 마지막 자식은 tail에서 벗어나 페이드가 바뀔 수 있어 갱신한다.
-            let tailMayChange = (isLast || index == previous.count - 1) && !Self.ignoresStreamingTail(new)
+            // 표시가, 직전 마지막 자식은 tail에서 벗어나 페이드(코드 블록은 수신 상태)가 바뀔 수 있어 갱신한다.
+            let tailMayChange = (isLast || index == previous.count - 1)
+                && !Self.ignoresStreamingTail(new, view: stack.arrangedSubviews[index], tail: isLast ? tail : nil)
             if old == new, !tailMayChange, !mathHydrationChanged(new, images: images) { continue }
             guard updateBlockInPlace(
                 stack.arrangedSubviews[index],
@@ -500,17 +517,19 @@ public final class RichMarkdownUIView: UIView {
         return true
     }
 
-    /// 같은 언어의 코드 블록이면 본문·복사 원문·색 범위 요청만 바꾼다. 다이어그램으로 대체된
-    /// 블록은 뷰 구조가 달라 false다.
-    private func updateCodeBlock(_ view: UIView, language: String?, code: String) -> Bool {
-        guard let container = view as? UIStackView, container.arrangedSubviews.count == 2,
+    /// 같은 언어·같은 수신 상태의 코드 블록이면 본문·복사 원문·색 범위 요청만 바꾼다. 수신 중에는 tick마다
+    /// plain 본문만 바꾼다. 수신 상태가 바뀌었으면(펜스가 닫힘, 스트림이 끝남) 본문 종류가 달라지므로
+    /// false — 호출자가 다이어그램·하이라이트 뷰로 새로 만든다.
+    private func updateCodeBlock(_ view: UIView, language: String?, code: String, isReceiving: Bool) -> Bool {
+        guard let container = view as? CodeBlockContainerView, container.isReceiving == isReceiving,
+              container.arrangedSubviews.count == 2,
               let header = container.arrangedSubviews[0] as? UIStackView,
               let copy = header.arrangedSubviews.last as? RichMarkdownCopyButton
         else { return false }
 
         // 다이어그램 뷰는 WKWebView라 만들 때마다 콘텐츠 프로세스를 띄운다. 렌더러가 원문 갱신을 지원하면
-        // tick마다 새로 만들지 않는다 (2026-10-14 iPad Pro M5 실측: 6 스칼라 조각 스트리밍에서 25회 생성).
-        if let diagram = codeBlocks.diagramRenderer(for: language) {
+        // 원문이 바뀌어도 새로 만들지 않는다 (2026-10-14 iPad Pro M5 실측: 6 스칼라 조각 스트리밍에서 25회 생성).
+        if !isReceiving, let diagram = codeBlocks.diagramRenderer(for: language) {
             guard diagram.updateUIView(container.arrangedSubviews[1], source: code, theme: theme) else { return false }
             copy.payload = code
             return true
@@ -527,7 +546,9 @@ public final class RichMarkdownUIView: UIView {
             .foregroundColor: UIColor(theme.textColor),
         ])
         scroll.setContentSize(Self.fittingSize(body))
-        applyHighlight(to: body, code: code, language: language)
+        if !isReceiving {
+            applyHighlight(to: body, code: code, language: language)
+        }
         return true
     }
 
@@ -703,8 +724,12 @@ public final class RichMarkdownUIView: UIView {
             view.accessibilityTraits.insert(.header)
             return view
 
-        case .codeBlock(let language, let code, _):
-            return codeBlockView(language: language, code: code)
+        case .codeBlock(let language, let code, let fence):
+            return codeBlockView(
+                language: language,
+                code: code,
+                isReceiving: fence.isReceiving(hasStreamingTail: tail != nil)
+            )
 
         case .blockMath(let segment):
             return blockMathView(segment: segment)
@@ -919,7 +944,9 @@ public final class RichMarkdownUIView: UIView {
         }
     }
 
-    private func codeBlockView(language: String?, code: String) -> UIView {
+    /// 코드 블록(헤더 + 본문). 수신 중이면 다이어그램·하이라이트 없이 plain 본문이다
+    /// (`ParsedCodeFence.isReceiving`).
+    private func codeBlockView(language: String?, code: String, isReceiving: Bool) -> UIView {
         let title = UILabel()
         title.text = language ?? "code"
         title.font = theme.codeLabelFont.resolvedUIFont(compatibleWith: traitCollection)
@@ -938,7 +965,9 @@ public final class RichMarkdownUIView: UIView {
         header.layoutMargins = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         header.backgroundColor = UIColor(theme.codeHeaderBackground)
 
-        let container = UIStackView(arrangedSubviews: [header, codeBlockBody(language: language, code: code)])
+        let container = CodeBlockContainerView(isReceiving: isReceiving)
+        container.addArrangedSubview(header)
+        container.addArrangedSubview(codeBlockBody(language: language, code: code, isReceiving: isReceiving))
         container.axis = .vertical
         container.alignment = .fill
         container.layer.cornerRadius = 8
@@ -948,8 +977,9 @@ public final class RichMarkdownUIView: UIView {
 
     /// 코드 블록 본문. 담당 다이어그램 렌더러가 있으면 그 뷰로 대체하고, 없으면
     /// 지금까지와 같은 가로 스크롤 monospace 텍스트다. 헤더(언어 라벨·복사)는 양쪽 공통이다.
-    private func codeBlockBody(language: String?, code: String) -> UIView {
-        if let diagram = codeBlocks.diagramRenderer(for: language) {
+    /// 수신 중이면 다이어그램 렌더러와 하이라이터를 쓰지 않는다.
+    private func codeBlockBody(language: String?, code: String, isReceiving: Bool) -> UIView {
+        if !isReceiving, let diagram = codeBlocks.diagramRenderer(for: language) {
             let view = diagram.makeUIView(source: code, theme: theme) { [weak self] in
                 guard let self else { return }
                 // 다이어그램 높이는 렌더가 끝나야 정해진다. 셀 self-sizing을 다시 돌린다.
@@ -970,7 +1000,9 @@ public final class RichMarkdownUIView: UIView {
 
         let scroll = HorizontalScrollBlock(content: body, contentSize: Self.fittingSize(body))
         scroll.backgroundColor = UIColor(theme.codeBlockBackground)
-        applyHighlight(to: body, code: code, language: language)
+        if !isReceiving {
+            applyHighlight(to: body, code: code, language: language)
+        }
         return scroll
     }
 
@@ -1372,6 +1404,25 @@ final class RichMarkdownTextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         inlineCodeDecoration?.refresh()
+    }
+}
+
+/// 코드 블록 컨테이너(헤더 + 본문). 만들 때의 수신 상태를 기록한다.
+///
+/// 중첩 블록(인용·목록 안의 코드 블록)은 이전 tail을 따로 보관하지 않는다. 펜스가 닫히거나 스트림이
+/// 끝나 수신 상태가 바뀌었는지는 이 값과 새 판정을 비교해 알고, 바뀌었으면 plain 본문을 그대로 두지 않는다.
+final class CodeBlockContainerView: UIStackView {
+    /// 수신 중(열린 펜스 + 스트리밍 tail)에 만든 plain 본문인가.
+    let isReceiving: Bool
+
+    init(isReceiving: Bool) {
+        self.isReceiving = isReceiving
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("CodeBlockContainerView는 코드로만 생성한다")
     }
 }
 

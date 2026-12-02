@@ -272,8 +272,9 @@ import UIKit
         #expect(textViews(in: view).contains { $0.text == "let a = 1" })
     }
 
-    /// 스트리밍으로 다이어그램 원문이 자라는 동안 UIKit 렌더러가 tick마다 다이어그램 뷰(실제로는 WKWebView)를
+    /// 스트리밍 중 닫힌 다이어그램 블록의 원문이 바뀌어도 UIKit 렌더러가 다이어그램 뷰(실제로는 WKWebView)를
     /// 새로 만들지 않는다. SwiftUI 경로(`updateUIView`)와 같은 재사용 계약이다 (iPad Pro M5 실측: 6 스칼라 조각에서 25회 생성).
+    /// 열린 펜스는 수신 중이라 다이어그램을 쓰지 않으므로(`CodeBlockReceivingTests`) 닫힌 펜스로 확인한다.
     @Test func streamingDiagramReusesViewWhenRendererSupportsUpdate() async throws {
         let renderer = CountingDiagramRenderer(supportsUpdate: true)
         let view = RichMarkdownUIView()
@@ -282,7 +283,7 @@ import UIKit
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
 
         for source in ["A", "A --> B", "A --> B\nB --> C"] {
-            view.markdown = "앞 문단\n\n```diagram\n\(source)"
+            view.markdown = "앞 문단\n\n```diagram\n\(source)\n```"
             try await waitForRender(view)
         }
         view.streaming = nil
@@ -302,7 +303,7 @@ import UIKit
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
 
         for source in ["A", "A --> B"] {
-            view.markdown = "```diagram\n\(source)"
+            view.markdown = "```diagram\n\(source)\n```"
             try await waitForRender(view)
         }
 

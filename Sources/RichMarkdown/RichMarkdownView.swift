@@ -339,7 +339,9 @@ struct RichMarkdownBlockView: View {
                 .accessibilityAddTraits(.isHeader)
 
         case .codeBlock(let language, let code, let fence):
-            CodeBlockView(language: language, code: code, isFenceOpen: fence == .open)
+            // tail이 nil이 되거나(스트림 종료) 펜스가 닫히면 `==`가 다르다고 판정해 다이어그램·하이라이트로 다시 그린다.
+            CodeBlockView(language: language, code: code,
+                          isReceiving: fence.isReceiving(hasStreamingTail: tail != nil))
 
         case .blockMath(let segment):
             BlockMathView(segment: segment, rendered: images[segment])
@@ -860,10 +862,22 @@ struct BlockMathView: View {
 
 // MARK: - Code block
 
+extension ParsedCodeFence {
+    /// 코드 블록이 아직 수신 중인가: 펜스가 열려 있고 스트리밍 tail 문맥이 이 블록까지 내려왔다.
+    ///
+    /// 수신 중인 본문은 다음 tick에 또 바뀌므로 다이어그램 렌더러·하이라이터를 쓰지 않고 plain 본문을
+    /// 그린다(헤더·복사는 유지). 펜스가 닫히거나 스트림이 끝나면 다시 쓴다. 정적 문서의 닫히지 않은
+    /// 펜스는 더 자라지 않으므로 수신 중이 아니다. 두 렌더러가 이 판정을 함께 쓴다.
+    func isReceiving(hasStreamingTail: Bool) -> Bool {
+        self == .open && hasStreamingTail
+    }
+}
+
 struct CodeBlockView: View {
     let language: String?
     let code: String
-    var isFenceOpen = false
+    /// 수신 중이면 다이어그램·하이라이트 없이 plain 본문을 그린다 (`ParsedCodeFence.isReceiving`).
+    var isReceiving = false
     @Environment(\.richMarkdownTheme) private var theme
     @Environment(\.richMarkdownCodeBlocks) private var codeBlocks
 
@@ -886,7 +900,7 @@ struct CodeBlockView: View {
     }
 
     @ViewBuilder var body: some View {
-        let diagram = isFenceOpen ? nil : codeBlocks.diagramRenderer(for: language)
+        let diagram = isReceiving ? nil : codeBlocks.diagramRenderer(for: language)
         if let diagram, let language, codeBlocks.showsDiagramControls {
             DiagramCodeBlockView(language: language, source: code, diagram: diagram)
         } else {
@@ -937,7 +951,7 @@ struct CodeBlockView: View {
     }
 
     private var highlightRequest: HighlightRequest {
-        HighlightRequest(code: code, language: language, highlighter: isFenceOpen ? nil : codeBlocks.highlighter)
+        HighlightRequest(code: code, language: language, highlighter: isReceiving ? nil : codeBlocks.highlighter)
     }
 
     private func attributedCode(for request: HighlightRequest) -> AttributedString {
