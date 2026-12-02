@@ -12,8 +12,9 @@ final class CodeBlockExtensionUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launchCodeBlockScreen() -> XCUIApplication {
+    private func launchCodeBlockScreen(arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += arguments
         app.launch()
         XCTAssertTrue(app.navigationBars["RichMarkdown Demo"].waitForExistence(timeout: 20))
         app.buttons["코드 블록 확장 (Mermaid · Prism)"].firstMatch.tap()
@@ -26,6 +27,18 @@ final class CodeBlockExtensionUITests: XCTestCase {
         app.staticTexts
             .containing(NSPredicate(format: "label CONTAINS %@", "flowchart TD"))
             .firstMatch
+    }
+
+    /// 어느 렌더러든 Mermaid 원문을 담은 요소. UIKit 코드 블록은 `staticTexts`가 아닐 수 있다.
+    private func mermaidSourceInAnyElement(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "flowchart TD"))
+            .firstMatch
+    }
+
+    /// 첫 Mermaid 블록 헤더의 복사·코드·미리 보기 버튼 묶음 (SwiftUI `showsDiagramControls`).
+    private func firstDiagramControls(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["rich-markdown.diagram.controls"].firstMatch
     }
 
     private func failureText(_ app: XCUIApplication) -> XCUIElement {
@@ -98,6 +111,68 @@ final class CodeBlockExtensionUITests: XCTestCase {
             "다이어그램을 끄면 Mermaid 원문이 보여야 한다"
         )
         attachScreenshot(app, named: "after-toggle-off")
+    }
+
+    /// SwiftUI 다이어그램 블록 헤더의 세 버튼. 기본은 미리 보기이고, 코드 버튼은 원문을,
+    /// 미리 보기 버튼은 다이어그램을 다시 보여 준다. 선택한 버튼은 선택 상태로 노출된다.
+    @MainActor
+    func testSwiftUIDiagramControlsSwitchBetweenSourceAndPreview() throws {
+        let app = launchCodeBlockScreen()
+        assertDiagramRendered(app, named: "controls-preview")
+
+        let controls = firstDiagramControls(app)
+        XCTAssertTrue(controls.waitForExistence(timeout: 10), "다이어그램 조작 버튼 묶음이 없다")
+        let copy = controls.buttons["코드 복사"]
+        let source = controls.buttons["코드"]
+        let preview = controls.buttons["미리 보기"]
+        XCTAssertTrue(copy.exists, "복사 버튼이 없다")
+        XCTAssertTrue(source.exists, "코드 버튼이 없다")
+        XCTAssertTrue(preview.exists, "미리 보기 버튼이 없다")
+        XCTAssertTrue(preview.isSelected, "기본 모드는 미리 보기다")
+        XCTAssertFalse(source.isSelected)
+
+        source.tap()
+        XCTAssertTrue(
+            mermaidSourceText(app).waitForExistence(timeout: 10),
+            "코드 모드에서는 Mermaid 원문이 보여야 한다"
+        )
+        XCTAssertTrue(source.isSelected, "코드 버튼이 선택 상태가 아니다")
+        XCTAssertFalse(preview.isSelected)
+        attachScreenshot(app, named: "controls-source")
+
+        preview.tap()
+        XCTAssertTrue(
+            mermaidSourceText(app).waitForNonExistence(timeout: 10),
+            "미리 보기로 돌아오면 원문이 사라져야 한다"
+        )
+        assertDiagramRendered(app, named: "controls-preview-again")
+        XCTAssertTrue(preview.isSelected, "미리 보기 버튼이 선택 상태가 아니다")
+    }
+
+    /// 스트리밍으로 받는 중인 Mermaid 블록(열린 펜스 + 스트리밍 tail)은 두 렌더러 모두
+    /// 다이어그램 대신 원문을 그린다. 복사 버튼은 남고 코드·미리 보기 전환은 나오지 않는다.
+    @MainActor
+    func testReceivingMermaidBlockShowsSourceInBothRenderers() throws {
+        let app = launchCodeBlockScreen(arguments: ["-codeblockReceiving"])
+        XCTAssertTrue(app.staticTexts["codeblock.receiving.caption"].waitForExistence(timeout: 10))
+
+        XCTAssertTrue(
+            mermaidSourceText(app).waitForExistence(timeout: 20),
+            "받는 중인 Mermaid 블록은 원문으로 보여야 한다"
+        )
+        XCTAssertFalse(app.webViews.firstMatch.waitForExistence(timeout: 3), "받는 중인데 다이어그램 WebView를 만들었다")
+        XCTAssertTrue(app.buttons["코드 복사"].firstMatch.exists, "받는 중에도 복사 버튼은 남아야 한다")
+        XCTAssertFalse(firstDiagramControls(app).exists, "받는 중에는 코드·미리 보기 전환을 표시하지 않는다")
+        attachScreenshot(app, named: "receiving-swiftui")
+
+        app.buttons["UIKit"].firstMatch.tap()
+        XCTAssertTrue(mermaidSourceText(app).waitForNonExistence(timeout: 10), "SwiftUI 렌더러가 남아 있다")
+        XCTAssertTrue(
+            mermaidSourceInAnyElement(app).waitForExistence(timeout: 20),
+            "UIKit 렌더러도 받는 중인 Mermaid 블록을 원문으로 보여야 한다"
+        )
+        XCTAssertFalse(app.webViews.firstMatch.waitForExistence(timeout: 3), "UIKit이 받는 중인 블록에 WebView를 만들었다")
+        attachScreenshot(app, named: "receiving-uikit")
     }
 
     /// 하이라이팅이 걸린 코드 블록이 실제로 그려지는지. 색 자체는 단위 테스트가 확인하고,

@@ -10,6 +10,10 @@ import RichMarkdownMermaid
 ///
 /// 두 확장 모두 `RichMarkdownCodeBlockOptions` 주입으로만 켜진다. 끄면 라이브러리 기본 동작
 /// (plain monospace 코드 블록)으로 돌아가는 것을 토글로 바로 확인할 수 있다.
+/// SwiftUI 렌더러는 `showsDiagramControls`를 켜 Mermaid 블록 헤더에 복사·코드·미리 보기 버튼을 둔다.
+///
+/// `-codeblockReceiving` 실행 인자를 주면 첫 mermaid 펜스가 닫히기 전까지만 받은 원문을
+/// 스트리밍 옵션을 켠 채 그린다. 받는 중인 코드 블록이 다이어그램 대신 원문으로 보이는 상태다.
 struct CodeBlockExtensionDemoView: View {
     enum Renderer: String, CaseIterable, Identifiable {
         case swiftUI = "SwiftUI"
@@ -21,13 +25,28 @@ struct CodeBlockExtensionDemoView: View {
     @State private var renderer: Renderer = .swiftUI
     @State private var highlightsCode = true
     @State private var drawsDiagrams = true
+    @State private var showsDiagramControls = true
     @State private var preset = RichMarkdownThemePreset.fromLaunchArguments()
+
+    /// 받는 중 상태를 보여 주는 실행인가 (`-codeblockReceiving`).
+    private let showsReceivingState = ProcessInfo.processInfo.arguments.contains("-codeblockReceiving")
 
     private var options: RichMarkdownCodeBlockOptions {
         RichMarkdownCodeBlockOptions(
             highlighter: highlightsCode ? PrismHighlighter.shared : nil,
-            diagram: drawsDiagrams ? MermaidDiagramRenderer.shared : nil
+            diagram: drawsDiagrams ? MermaidDiagramRenderer.shared : nil,
+            // UIKit 렌더러는 이 값을 쓰지 않는다. SwiftUI 다이어그램 블록에만 버튼이 생긴다.
+            showsDiagramControls: showsDiagramControls
         )
+    }
+
+    private var markdown: String {
+        showsReceivingState ? Self.receivingSample : Self.sample
+    }
+
+    /// 받는 중 상태에서만 스트리밍 표시를 켠다. 원문이 열린 펜스로 끝나야 코드 블록이 수신 중이 된다.
+    private var streaming: RichMarkdownStreamingOptions? {
+        showsReceivingState ? .default : nil
     }
 
     var body: some View {
@@ -42,6 +61,16 @@ struct CodeBlockExtensionDemoView: View {
             .padding(.vertical, 8)
             .accessibilityIdentifier("codeblock.renderer.picker")
 
+            if showsReceivingState {
+                Text("스트리밍 수신 중: 첫 mermaid 코드 블록의 닫는 펜스가 아직 오지 않았습니다.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("codeblock.receiving.caption")
+            }
+
             content
                 .background(Color(.systemBackground))
         }
@@ -53,6 +82,7 @@ struct CodeBlockExtensionDemoView: View {
                 Menu {
                     Toggle("신택스 하이라이팅 (Prism)", isOn: $highlightsCode)
                     Toggle("Mermaid 다이어그램", isOn: $drawsDiagrams)
+                    Toggle("다이어그램 코드·미리 보기 버튼 (SwiftUI)", isOn: $showsDiagramControls)
                     Picker("테마", selection: $preset) {
                         ForEach(RichMarkdownThemePreset.allCases) { value in
                             Text(verbatim: value.rawValue).tag(value)
@@ -71,9 +101,10 @@ struct CodeBlockExtensionDemoView: View {
         switch renderer {
         case .swiftUI:
             ScrollView {
-                RichMarkdownView(markdown: Self.sample, parsesDollarMath: true)
+                RichMarkdownView(markdown: markdown, parsesDollarMath: true)
                     .richMarkdownTheme(preset.theme)
                     .richMarkdownCodeBlocks(options)
+                    .richMarkdownStreaming(streaming)
                     .frame(maxWidth: DemoLayout.readableWidth, alignment: .leading)
                     .padding(DemoLayout.horizontalMargin)
                     .frame(maxWidth: .infinity)
@@ -84,9 +115,10 @@ struct CodeBlockExtensionDemoView: View {
             // 정해지는데 `UIViewRepresentable`은 intrinsic content size 변화를 따라오지 않아
             // 뷰가 0 높이로 접힌다(실측). 저장소의 다른 UIKit 데모와 같이 전용 UIScrollView에 넣는다.
             CodeBlockExtensionUIKitContainer(
-                markdown: Self.sample,
+                markdown: markdown,
                 theme: preset.theme,
-                options: options
+                options: options,
+                streaming: streaming
             )
             .accessibilityIdentifier("codeblock.uikit")
         }
@@ -168,6 +200,15 @@ struct CodeBlockExtensionDemoView: View {
     ++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]
     ```
     """#
+
+    /// 스트리밍이 첫 mermaid 코드 블록 안쪽까지만 도착한 순간의 원문. 닫는 펜스 전에서 자른다.
+    static let receivingSample: String = {
+        let cutAfter = "R -->|아니오| S[색인 검색]\n"
+        guard let end = sample.range(of: cutAfter)?.upperBound else {
+            preconditionFailure("샘플 원문에 자를 위치가 없다: \(cutAfter)")
+        }
+        return String(sample[..<end])
+    }()
 }
 
 /// UIKit 네이티브 렌더러에 같은 확장을 주입한 비교 화면.
@@ -178,9 +219,15 @@ private struct CodeBlockExtensionUIKitContainer: UIViewControllerRepresentable {
     let markdown: String
     let theme: RichMarkdownTheme
     let options: RichMarkdownCodeBlockOptions
+    let streaming: RichMarkdownStreamingOptions?
 
     func makeUIViewController(context: Context) -> CodeBlockExtensionUIKitController {
-        CodeBlockExtensionUIKitController(markdown: markdown, theme: theme, options: options)
+        CodeBlockExtensionUIKitController(
+            markdown: markdown,
+            theme: theme,
+            options: options,
+            streaming: streaming
+        )
     }
 
     func updateUIViewController(_ controller: CodeBlockExtensionUIKitController, context: Context) {
@@ -200,10 +247,17 @@ final class CodeBlockExtensionUIKitController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let messageView: RichMarkdownUIView
+    private let streaming: RichMarkdownStreamingOptions?
 
-    init(markdown: String, theme: RichMarkdownTheme, options: RichMarkdownCodeBlockOptions) {
+    init(
+        markdown: String,
+        theme: RichMarkdownTheme,
+        options: RichMarkdownCodeBlockOptions,
+        streaming: RichMarkdownStreamingOptions?
+    ) {
         self.theme = theme
         self.options = options
+        self.streaming = streaming
         self.messageView = RichMarkdownUIView(markdown: markdown, parsesDollarMath: true, theme: theme)
         super.init(nibName: nil, bundle: nil)
     }
@@ -218,6 +272,7 @@ final class CodeBlockExtensionUIKitController: UIViewController {
         view.backgroundColor = .systemBackground
 
         messageView.codeBlocks = options
+        messageView.streaming = streaming
         messageView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(messageView)

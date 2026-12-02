@@ -5,6 +5,11 @@ import XCTest
 /// 문서 갱신 때만 수동으로 돌린다 — CI에서는 환경 변수가 없어 skip된다.
 /// 러너 프로세스에는 `TEST_RUNNER_` 접두사가 붙은 변수만 전달된다(접두사는 벗겨진다).
 ///
+/// 보통은 `scripts/capture-readme-screenshots.sh [all|code-blocks]`로 돌린다. 스크립트가 아래 과정과
+/// 첨부 이름 → `Docs/screenshots/<이름>.png` 교체까지 한다. `code-blocks`는
+/// `testCaptureCodeBlockScreenshots`만 돌려 코드 블록 화면(09·10·14·15·16)만 바꾼다.
+/// 손으로 돌릴 때는 테스트 메서드 하나를 지정한다(클래스 전체를 돌리면 코드 블록 화면이 두 번 찍힌다).
+///
 /// ```bash
 /// # AGENTS.md에 따라 외장 작업 경로 agent_build_dir와 tmp/를 먼저 준비한다.
 /// capture_path="$agent_build_dir/readme-screenshots-$(date +%Y%m%d-%H%M%S)"
@@ -12,7 +17,7 @@ import XCTest
 ///   -project RichMarkdownDemo.xcodeproj -scheme RichMarkdownDemo \
 ///   -destination 'platform=iOS Simulator,name=iPhone 16 Pro,OS=18.6' \
 ///   -parallel-testing-enabled NO \
-///   -only-testing:RichMarkdownDemoUITests/DocumentationScreenshotTests \
+///   -only-testing:RichMarkdownDemoUITests/DocumentationScreenshotTests/testCaptureReadmeScreenshots \
 ///   -resultBundlePath "$capture_path.xcresult" \
 ///   > "$agent_build_dir/readme-screenshots.log" 2>&1
 /// xcrun xcresulttool export attachments --path "$capture_path.xcresult" \
@@ -44,6 +49,21 @@ final class DocumentationScreenshotTests: XCTestCase {
         // SSE 화면은 정지컷 대신 GIF를 쓴다 — scripts/capture-sse-gifs.sh 참고.
         captureCodeBlockExtension(app)
         captureAttachmentDemo(app)
+        // 받는 중 상태는 실행 인자로 다시 띄워야 해서 마지막에 찍는다.
+        captureReceivingCodeBlock()
+    }
+
+    /// 코드 블록 확장 화면만 다시 찍는다 (09·10·14·15·16).
+    @MainActor
+    func testCaptureCodeBlockScreenshots() throws {
+        try XCTSkipUnless(capturesDocumentation, "문서 갱신 전용 — RICHMARKDOWN_CAPTURE_DOCS=1")
+
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["RichMarkdown Demo"].waitForExistence(timeout: 30))
+
+        captureCodeBlockExtension(app)
+        captureReceivingCodeBlock()
     }
 
     // MARK: - 화면별 캡처
@@ -105,21 +125,34 @@ final class DocumentationScreenshotTests: XCTestCase {
         app.buttons["코드 블록 확장 (Mermaid · Prism)"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["코드 블록 확장"].waitForExistence(timeout: 30))
 
-        // Mermaid는 WKWebView에서 그려진다. 렌더가 끝나면 안내 문구가 사라진다.
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60), "다이어그램 WebView가 없다")
-        let loading = app.staticTexts["Mermaid 다이어그램을 그리는 중입니다."]
-        if loading.exists {
-            let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: loading)
-            wait(for: [gone], timeout: 60)
-        }
+        waitForDiagramRender(app)
+
+        // 처음 화면 그대로 — 제목·설명 아래 mermaid 헤더의 복사·코드·미리 보기 버튼과 다이어그램.
+        capture(named: "14-mermaid-controls-preview")
+
+        // 코드 버튼을 누르면 같은 자리에서 원문으로 바뀐다.
+        let controls = app.descendants(matching: .any)["rich-markdown.diagram.controls"].firstMatch
+        XCTAssertTrue(controls.waitForExistence(timeout: 10), "다이어그램 조작 버튼 묶음이 없다")
+        controls.buttons["코드"].tap()
+        let flowchartSource = app.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", "flowchart TD"))
+            .firstMatch
+        XCTAssertTrue(flowchartSource.waitForExistence(timeout: 10), "코드 모드의 Mermaid 원문이 없다")
+        capture(named: "15-mermaid-controls-source")
+
+        // 미리 보기로 돌아오면 다이어그램을 다시 그린다.
+        controls.buttons["미리 보기"].tap()
+        XCTAssertTrue(flowchartSource.waitForNonExistence(timeout: 10), "미리 보기로 돌아오지 않았다")
+        waitForDiagramRender(app)
 
         // flowchart는 높이 699pt라 본문 영역(727pt)에 딱 들어간다. 언어 라벨을 본문 맨 위에
-        // 세우면 헤더·복사 버튼부터 마지막 노드까지 한 화면에 담긴다.
+        // 세우면 헤더·버튼부터 마지막 노드까지 한 화면에 담긴다. 미리 보기 버튼의 선택 배경(28pt)이
+        // 라벨보다 위로 6pt 나와 세그먼트 배경에 가려지므로 그만큼 내려 세운다.
         let top = contentTop(app)
         let mermaidLabel = app.staticTexts
             .matching(NSPredicate(format: "label == %@", "mermaid"))
             .element(boundBy: 0)
-        align(app, mermaidLabel, toY: top)
+        align(app, mermaidLabel, toY: top + 6)
         capture(named: "09-mermaid")
 
         // Prism이 색을 입힌 코드 블록으로 내려간다. swift 라벨을 맨 위에 세우면 swift·bash·
@@ -134,6 +167,25 @@ final class DocumentationScreenshotTests: XCTestCase {
 
         app.navigationBars["코드 블록 확장"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["RichMarkdown Demo"].waitForExistence(timeout: 30))
+    }
+
+    /// 스트리밍이 첫 mermaid 펜스 안쪽까지만 도착한 상태(`-codeblockReceiving`). 받는 중인 블록은
+    /// 다이어그램 대신 원문으로 그려진다.
+    @MainActor
+    private func captureReceivingCodeBlock() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-codeblockReceiving"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["RichMarkdown Demo"].waitForExistence(timeout: 30))
+        app.buttons["코드 블록 확장 (Mermaid · Prism)"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["코드 블록 확장"].waitForExistence(timeout: 30))
+
+        let source = app.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", "flowchart TD"))
+            .firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 30), "받는 중인 Mermaid 원문이 없다")
+        XCTAssertFalse(app.webViews.firstMatch.exists, "받는 중인데 다이어그램 WebView가 있다")
+        capture(named: "16-code-block-receiving")
     }
 
     @MainActor
@@ -152,6 +204,14 @@ final class DocumentationScreenshotTests: XCTestCase {
     }
 
     // MARK: - 헬퍼
+
+    /// Mermaid는 WKWebView에서 그려진다. 렌더가 끝나면 안내 문구가 사라진다.
+    @MainActor
+    private func waitForDiagramRender(_ app: XCUIApplication) {
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60), "다이어그램 WebView가 없다")
+        let loading = app.staticTexts["Mermaid 다이어그램을 그리는 중입니다."]
+        XCTAssertTrue(loading.waitForNonExistence(timeout: 60), "다이어그램 렌더가 끝나지 않았다")
+    }
 
     /// `exists`는 화면 밖 요소도 참이다 (LazyVStack이 a11y tree에 올린다).
     /// 스크린샷은 눈에 보여야 하므로 `isHittable`을 기준으로 스크롤한다.
