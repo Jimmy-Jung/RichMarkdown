@@ -28,8 +28,8 @@ generation 관리를 공유한다.
 - 코어는 WebView·HTML 실행 없이 전부 `Text`, `Image`, `ScrollView`로 렌더한다.
   Mermaid 다이어그램이 필요하면 별도 product를 opt-in한다.
 - 스트리밍 입력(최신 전체 `String`)을 전제로 설계했다. coalescing + latest-wins.
-- 시스템 텍스트 선택, Dynamic Type, VoiceOver, light/dark를 그대로 따른다
-  (선택 예외 한 건은 [알려진 제약](#알려진-제약) 참고).
+- 시스템 텍스트 선택, Dynamic Type, VoiceOver, light/dark를 따른다.
+  텍스트 선택이 제한되는 경우는 [알려진 제약](#알려진-제약)을 참고한다.
 
 ## 0.10.2 베타 핵심
 
@@ -934,10 +934,9 @@ native `OpenURLAction`을 거치므로 소비 앱의 `environment(\.openURL)` ov
   대상이 아니다.
 - 인라인 코드는 감싼 블록 크기를 따르지 않고 `codeFont` 크기를 쓴다.
   헤딩 안의 인라인 코드도 `codeFont` 크기다.
-- **SwiftUI 렌더러 iOS 18+에서 인라인 코드가 있는 문단은 텍스트 선택이 빠진다.**
-  `.textSelection(.enabled)`이 커스텀 `TextRenderer`(칩 드로잉)를 우회하므로(실측,
-  수식자 순서 무관) 그 문단만 선택 대신 칩을 택한다. 다른 문단은 그대로 선택된다.
-  선택과 칩을 모두 원하면 UIKit `RichMarkdownUIView`를 쓴다.
+- **iOS 18 이상 SwiftUI에서 인라인 코드 칩이나 링크 배지가 있는 문단은 텍스트 선택이 제한된다.**
+  `.textSelection(.enabled)`이 칩과 배지를 그리는 `TextRenderer`를 우회한다.
+  칩이나 배지가 있는 문단도 선택하려면 UIKit `RichMarkdownUIView`를 쓴다.
 - 칩은 좌우 2pt 바깥으로 넓혀 그린다. 행 맨 앞(x=0)의 인라인 코드는 컨테이너
   경계에서 그만큼 잘릴 수 있다.
 - `.custom` 서체에서는 `weight` 지정이 무시될 수 있다(서체가 해당 굵기를 갖고 있어야 한다).
