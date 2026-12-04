@@ -42,6 +42,10 @@ public struct RichMarkdownTheme: Sendable, Equatable {
     /// 블록 수식 정렬. 기본 leading (콘텐츠가 좁을 때만 의미).
     public var equationAlignment: LatexEquationAlignment
 
+    // MARK: 링크 배지
+    /// 지정한 호스트의 링크를 밑줄 대신 둥근 배지로 그린다. nil이면 모든 링크가 밑줄 링크다.
+    public var linkBadge: RichMarkdownLinkBadge?
+
     public init(
         textColor: Color = .primary,
         linkColor: Color = .accessibleLink,
@@ -59,7 +63,8 @@ public struct RichMarkdownTheme: Sendable, Equatable {
         heading4Font: RichMarkdownFont = RichMarkdownFont(relativeTo: .headline),
         codeFont: RichMarkdownFont = RichMarkdownFont(design: .monospaced, relativeTo: .body),
         codeLabelFont: RichMarkdownFont = RichMarkdownFont(design: .monospaced, relativeTo: .caption),
-        equationAlignment: LatexEquationAlignment = .leading
+        equationAlignment: LatexEquationAlignment = .leading,
+        linkBadge: RichMarkdownLinkBadge? = nil
     ) {
         self.textColor = textColor
         self.linkColor = linkColor
@@ -78,6 +83,7 @@ public struct RichMarkdownTheme: Sendable, Equatable {
         self.codeFont = codeFont
         self.codeLabelFont = codeLabelFont
         self.equationAlignment = equationAlignment
+        self.linkBadge = linkBadge
     }
 
     /// 헤딩 레벨별 폰트. 4단계 이하는 모두 `heading4Font`다.
@@ -91,6 +97,41 @@ public struct RichMarkdownTheme: Sendable, Equatable {
     }
 
     public static let `default` = RichMarkdownTheme()
+}
+
+/// 본문 사이에 끼는 짧은 링크(출처 번호 등)를 둥근 배지로 그리는 규칙.
+///
+/// 호스트가 `hosts`에 든 링크만 배지가 되고 나머지 링크는 그대로 밑줄 링크다. 배지는 링크를
+/// 유지하므로 누르면 평소처럼 `openURL`로 전달된다. SwiftUI 경로는 iOS 18+에서만 배지를 그리고
+/// 이전 OS는 밑줄 링크로 둔다. 배지가 든 문단은 인라인 코드 문단처럼 텍스트 선택을 쓰지 않는다.
+public struct RichMarkdownLinkBadge: Sendable, Equatable {
+    /// 소문자로 비교한다.
+    public var hosts: Set<String>
+    public var background: Color
+    public var foreground: Color
+    public var font: RichMarkdownFont
+
+    public init(
+        hosts: Set<String>,
+        background: Color,
+        foreground: Color,
+        font: RichMarkdownFont = RichMarkdownFont(relativeTo: .caption, weight: .semibold)
+    ) {
+        self.hosts = Set(hosts.map { $0.lowercased() })
+        self.background = background
+        self.foreground = foreground
+        self.font = font
+    }
+
+    public func matches(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return hosts.contains(host)
+    }
+
+    /// 배지 좌우 여백. 배경은 글자 폭만큼만 그려지므로 반각 공백(글자 크기의 1/2)으로 자리를 잡는다.
+    static func paddedLabel(_ label: String) -> String {
+        "\u{2002}\(label)\u{2002}"
+    }
 }
 
 /// 코드 블록 신택스 색. 역할별 **요소 단위**이며 테마의 다른 색과 같은 규칙이다.

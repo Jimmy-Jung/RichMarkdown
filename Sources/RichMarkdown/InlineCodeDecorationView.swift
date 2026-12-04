@@ -15,11 +15,22 @@ public final class InlineCodeChipStyle: NSObject, Sendable {
         background = UIColor(theme.inlineCodeBackground)
         border = UIColor(theme.inlineCodeBorder)
     }
+
+    /// 링크 배지(`RichMarkdownLinkBadge`)용. 테두리 없이 배경만 칠한다.
+    init(linkBadge: RichMarkdownLinkBadge) {
+        background = UIColor(linkBadge.background)
+        border = .clear
+    }
 }
 
 public extension NSAttributedString.Key {
     /// 인라인 코드 구간 표시. 값은 `InlineCodeChipStyle`.
     static let inlineCodeChip = NSAttributedString.Key("RichMarkdown.inlineCodeChip")
+}
+
+extension NSAttributedString.Key {
+    /// 링크 배지 구간 표시. 값은 `InlineCodeChipStyle(linkBadge:)`.
+    static let linkBadge = NSAttributedString.Key("RichMarkdown.linkBadge")
 }
 
 /// UIKit·SwiftUI 두 렌더 경로가 공유하는 칩 규격.
@@ -34,17 +45,31 @@ enum InlineCodeChipMetrics {
 @available(iOS 18.0, *)
 struct InlineCodeChipTextAttribute: TextAttribute {}
 
-/// SwiftUI `Text` 뒤에 인라인 코드 칩을 그린다 (iOS 18+).
+/// SwiftUI `Text` 경로의 링크 배지 마킹 (iOS 18+). `InlineCodeChipTextRenderer`가 읽는다.
+@available(iOS 18.0, *)
+struct LinkBadgeTextAttribute: TextAttribute {}
+
+/// SwiftUI `Text` 뒤에 인라인 코드 칩과 링크 배지를 그린다 (iOS 18+).
 /// UIKit 경로(`InlineCodeDecorationView`)와 같은 규격을 쓴다.
 @available(iOS 18.0, *)
 struct InlineCodeChipTextRenderer: TextRenderer {
     let background: Color
     let border: Color
+    /// nil이면 링크 배지를 그리지 않는다.
+    var badgeBackground: Color? = nil
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        // 칩을 전부 깐 뒤 텍스트를 그려 글자가 항상 칩 위에 오게 한다.
+        // 칩·배지를 전부 깐 뒤 텍스트를 그려 글자가 항상 그 위에 오게 한다.
+        if let badgeBackground {
+            for line in layout {
+                for rect in mergedRects(in: line, where: { $0[LinkBadgeTextAttribute.self] != nil }) {
+                    guard rect.width > 0, rect.height > 0 else { continue }
+                    context.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(badgeBackground))
+                }
+            }
+        }
         for line in layout {
-            for rect in chipRects(in: line) {
+            for rect in mergedRects(in: line, where: { $0[InlineCodeChipTextAttribute.self] != nil }) {
                 let expanded = rect.insetBy(dx: -InlineCodeChipMetrics.horizontalOutset, dy: 0)
                 guard expanded.width > 0, expanded.height > 0 else { continue }
                 let radius = min(
@@ -63,11 +88,13 @@ struct InlineCodeChipTextRenderer: TextRenderer {
     /// 한 줄 안에서 이어지는 칩 run들을 하나의 rect로 합친다.
     /// 코드 스팬이 한글·모노 폰트 fallback 경계에서 run이 갈라져도
     /// 칩이 조각나 이음새가 보이지 않게 한다.
-    private func chipRects(in line: Text.Layout.Line) -> [CGRect] {
+    private func mergedRects(
+        in line: Text.Layout.Line, where isMarked: (Text.Layout.Run) -> Bool
+    ) -> [CGRect] {
         var merged: [CGRect] = []
         var current: CGRect?
         for run in line {
-            guard run[InlineCodeChipTextAttribute.self] != nil else {
+            guard isMarked(run) else {
                 if let rect = current { merged.append(rect) }
                 current = nil
                 continue
@@ -98,6 +125,10 @@ public final class InlineCodeDecorationView: UIView {
     override public class var layerClass: AnyClass { CAShapeLayer.self }
 
     private weak var textView: UITextView?
+    /// 이 밑판이 그리는 구간의 attribute. 인라인 코드 칩(`.inlineCodeChip`) 또는 링크 배지(`.linkBadge`).
+    private let attributeKey: NSAttributedString.Key
+    /// true면 높이의 절반으로 둥글린 배지(링크 배지), false면 인라인 코드 칩 규격.
+    private let isCapsule: Bool
     private var chipStyle: InlineCodeChipStyle?
     private var needsPathRebuild = true
     private var lastLayoutSize: CGSize = .zero
@@ -106,13 +137,23 @@ public final class InlineCodeDecorationView: UIView {
 
     @discardableResult
     public static func install(on textView: UITextView) -> InlineCodeDecorationView {
-        let view = InlineCodeDecorationView(textView: textView)
+        let view = InlineCodeDecorationView(textView: textView, attributeKey: .inlineCodeChip, isCapsule: false)
         textView.insertSubview(view, at: 0)
         return view
     }
 
-    private init(textView: UITextView) {
+    /// 링크 배지 밑판. 인라인 코드 칩과 색·모양이 달라 밑판을 따로 둔다.
+    @discardableResult
+    static func installLinkBadges(on textView: UITextView) -> InlineCodeDecorationView {
+        let view = InlineCodeDecorationView(textView: textView, attributeKey: .linkBadge, isCapsule: true)
+        textView.insertSubview(view, at: 0)
+        return view
+    }
+
+    private init(textView: UITextView, attributeKey: NSAttributedString.Key, isCapsule: Bool) {
         self.textView = textView
+        self.attributeKey = attributeKey
+        self.isCapsule = isCapsule
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         backgroundColor = .clear
@@ -184,7 +225,7 @@ public final class InlineCodeDecorationView: UIView {
         let path = CGMutablePath()
         var style: InlineCodeChipStyle?
         attributed.enumerateAttribute(
-            .inlineCodeChip,
+            attributeKey,
             in: NSRange(location: 0, length: attributed.length)
         ) { value, range, _ in
             guard let chip = value as? InlineCodeChipStyle else { return }
@@ -200,11 +241,14 @@ public final class InlineCodeDecorationView: UIView {
                 options: .rangeNotRequired
             ) { _, segmentFrame, _, _ in
                 var rect = segmentFrame.offsetBy(dx: inset.left, dy: inset.top)
-                rect = rect.insetBy(dx: -InlineCodeChipMetrics.horizontalOutset, dy: 0)
+                // 배지는 라벨 앞뒤 얇은 공백이 여백이라 넓히지 않는다.
+                if !self.isCapsule {
+                    rect = rect.insetBy(dx: -InlineCodeChipMetrics.horizontalOutset, dy: 0)
+                }
                 if rect.width > 0, rect.height > 0 {
-                    let radius = min(
-                        InlineCodeChipMetrics.cornerRadius, rect.width / 2, rect.height / 2
-                    )
+                    let radius = self.isCapsule
+                        ? rect.height / 2
+                        : min(InlineCodeChipMetrics.cornerRadius, rect.width / 2, rect.height / 2)
                     path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
                 }
                 return true

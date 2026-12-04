@@ -601,6 +601,40 @@ import UIKit
         #expect((textView as? RichMarkdownTextView)?.inlineCodeDecoration != nil)
     }
 
+    @Test func linkBadgeHostDrawsBadgeInsteadOfUnderline() async throws {
+        var theme = RichMarkdownTheme()
+        theme.linkBadge = RichMarkdownLinkBadge(hosts: ["Cite.Example"], background: .gray, foreground: .black)
+        let view = RichMarkdownUIView(
+            markdown: "본문 [1](https://cite.example/a) 그리고 [문서](https://other.example/b)",
+            theme: theme
+        )
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        try await waitForRender(view)
+
+        let textView = try #require(textViews(in: view).compactMap { $0 as? RichMarkdownTextView }.first)
+        let attributed = try #require(textView.attributedText)
+        let text = attributed.string as NSString
+        let badgeLocation = text.range(of: "1").location
+        let linkLocation = text.range(of: "문서").location
+        // 배지: 링크는 유지하고 밑줄 대신 배지 표시. 라벨 앞뒤에 반각 공백 여백.
+        #expect(
+            attributed.attribute(.link, at: badgeLocation, effectiveRange: nil) as? URL
+                == URL(string: "https://cite.example/a"))
+        #expect(attributed.attribute(.linkBadge, at: badgeLocation, effectiveRange: nil) is InlineCodeChipStyle)
+        #expect(attributed.attribute(.underlineStyle, at: badgeLocation, effectiveRange: nil) == nil)
+        #expect(text.substring(with: NSRange(location: badgeLocation - 1, length: 3)) == "\u{2002}1\u{2002}")
+        // 다른 호스트는 그대로 밑줄 링크.
+        #expect(attributed.attribute(.linkBadge, at: linkLocation, effectiveRange: nil) == nil)
+        #expect(attributed.attribute(.underlineStyle, at: linkLocation, effectiveRange: nil) != nil)
+
+        textView.layoutIfNeeded()
+        let decoration = try #require(textView.linkBadgeDecoration)
+        decoration.refresh()
+        let path = try #require((decoration.layer as? CAShapeLayer)?.path)
+        #expect(path.boundingBox.width > 0)
+        #expect(textView.inlineCodeDecoration == nil)
+    }
+
     @Test func inlineCodeDecorationDrawsChipPathAfterLayout() async throws {
         let view = RichMarkdownUIView(markdown: "앞 `code` 뒤")
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)

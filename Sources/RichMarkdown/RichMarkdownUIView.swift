@@ -1128,8 +1128,11 @@ public final class RichMarkdownUIView: UIView {
         }
         view.attributedText = string
         // 스트리밍 문단은 코드 없이 시작해 나중에 백틱이 닫힐 수 있다. 장식은 처음 필요할 때 설치한다.
-        if view.inlineCodeDecoration == nil, Self.containsInlineCodeChip(string) {
+        if view.inlineCodeDecoration == nil, Self.contains(.inlineCodeChip, in: string) {
             view.inlineCodeDecoration = InlineCodeDecorationView.install(on: view)
+        }
+        if view.linkBadgeDecoration == nil, Self.contains(.linkBadge, in: string) {
+            view.linkBadgeDecoration = InlineCodeDecorationView.installLinkBadges(on: view)
         }
 
         // 수식이 든 문단의 접근성 표현: "수식: 원본 LaTeX"를 읽기 순서대로 제공한다.
@@ -1179,6 +1182,13 @@ public final class RichMarkdownUIView: UIView {
         case .link(let label, let destination):
             var attributes = baseAttributes(run, font: font)
             attributes[.link] = destination
+            if let badge = theme.linkBadge, badge.matches(destination) {
+                // 배지 배경은 `InlineCodeDecorationView.installLinkBadges`가 그린다. 배경이 구분 수단이라 밑줄은 없다.
+                attributes[.font] = badge.font.resolvedUIFont(compatibleWith: traitCollection)
+                attributes[.foregroundColor] = UIColor(badge.foreground)
+                attributes[.linkBadge] = InlineCodeChipStyle(linkBadge: badge)
+                return NSAttributedString(string: RichMarkdownLinkBadge.paddedLabel(label), attributes: attributes)
+            }
             // 대비 기준을 넘는 링크 색 + 밑줄(색 외 구분 수단).
             attributes[.foregroundColor] = UIColor(theme.linkColor)
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -1240,16 +1250,19 @@ public final class RichMarkdownUIView: UIView {
         // 폰트는 rebuild가 다시 만든다. UIKit의 자동 스케일링은 쓰지 않는다.
         view.adjustsFontForContentSizeCategory = false
         view.attributedText = attributed
-        if Self.containsInlineCodeChip(attributed) {
+        if Self.contains(.inlineCodeChip, in: attributed) {
             view.inlineCodeDecoration = InlineCodeDecorationView.install(on: view)
+        }
+        if Self.contains(.linkBadge, in: attributed) {
+            view.linkBadgeDecoration = InlineCodeDecorationView.installLinkBadges(on: view)
         }
         return view
     }
 
-    private static func containsInlineCodeChip(_ attributed: NSAttributedString) -> Bool {
+    private static func contains(_ key: NSAttributedString.Key, in attributed: NSAttributedString) -> Bool {
         var found = false
         attributed.enumerateAttribute(
-            .inlineCodeChip,
+            key,
             in: NSRange(location: 0, length: attributed.length)
         ) { value, _, stop in
             if value != nil {
@@ -1379,6 +1392,7 @@ final class RichMarkdownTextView: UITextView {
     }
 
     var inlineCodeDecoration: InlineCodeDecorationView?
+    var linkBadgeDecoration: InlineCodeDecorationView?
 
     /// 이 뷰의 코드 블록 색 범위를 기다리는 작업. 스트리밍은 tick마다 tail 블록 뷰를 새로
     /// 만들므로, 버려진 뷰의 토큰화가 하이라이터 큐에 쌓이지 않게 여기서 취소한다.
@@ -1398,12 +1412,14 @@ final class RichMarkdownTextView: UITextView {
         set {
             super.attributedText = newValue
             inlineCodeDecoration?.invalidate()
+            linkBadgeDecoration?.invalidate()
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         inlineCodeDecoration?.refresh()
+        linkBadgeDecoration?.refresh()
     }
 }
 

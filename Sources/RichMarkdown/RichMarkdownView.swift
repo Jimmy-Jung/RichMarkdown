@@ -535,7 +535,11 @@ struct InlineRunsText: View {
         // 표시용 run은 body마다 한 번만 만든다. 칩 판정·접근성 라벨도 이 run을 써서 숨긴 마크가
         // 읽히거나 칩 경로를 고르지 않게 한다.
         let displayRuns = self.displayRuns
-        decorated(combinedText(displayRuns), hasInlineCode: Self.hasInlineCode(displayRuns))
+        decorated(
+            combinedText(displayRuns),
+            hasInlineCode: Self.hasInlineCode(displayRuns),
+            hasLinkBadge: hasLinkBadge(displayRuns)
+        )
             .modifier(MathAccessibilityLabel(runs: displayRuns))
     }
 
@@ -552,17 +556,27 @@ struct InlineRunsText: View {
     /// `TextRenderer` 드로잉을 우회한다(실측 — 수식자 순서와 무관). 그래서
     /// 인라인 코드가 있는 문단만 선택 대신 칩을 택한다. UIKit 렌더러는
     /// 둘 다 지원하므로 선택이 필요하면 `RichMarkdownUIView`를 쓴다.
+    /// 링크 배지(`RichMarkdownTheme.linkBadge`)도 같은 렌더러가 그리므로 같은 이유로 선택을 쓰지 않는다.
     @ViewBuilder
-    private func decorated(_ text: Text, hasInlineCode: Bool) -> some View {
-        if #available(iOS 18.0, *), hasInlineCode {
+    private func decorated(_ text: Text, hasInlineCode: Bool, hasLinkBadge: Bool) -> some View {
+        if #available(iOS 18.0, *), hasInlineCode || hasLinkBadge {
             text.textRenderer(
                 InlineCodeChipTextRenderer(
                     background: theme.inlineCodeBackground,
-                    border: theme.inlineCodeBorder
+                    border: theme.inlineCodeBorder,
+                    badgeBackground: hasLinkBadge ? theme.linkBadge?.background : nil
                 )
             )
         } else {
             text.textSelection(.enabled)
+        }
+    }
+
+    private func hasLinkBadge(_ runs: [InlineRun]) -> Bool {
+        guard let badge = theme.linkBadge else { return false }
+        return runs.contains { run in
+            if case .link(_, let destination) = run.content { return badge.matches(destination) }
+            return false
         }
     }
 
@@ -618,8 +632,14 @@ struct InlineRunsText: View {
             }
 
         case .link(let label, let destination):
-            // 대비 기준을 넘는 링크 색 + 밑줄(색 외 구분 수단).
-            builder.append(segment(label, run: run, link: destination), bold: run.bold)
+            if #available(iOS 18.0, *), let badge = theme.linkBadge, badge.matches(destination) {
+                // 배지는 `InlineCodeChipTextRenderer`가 그린다. 배경이 구분 수단이므로 밑줄을 긋지 않는다.
+                let text = Text(badgeSegment(label, badge: badge, link: destination))
+                builder.append(text.customAttribute(LinkBadgeTextAttribute()))
+            } else {
+                // 대비 기준을 넘는 링크 색 + 밑줄(색 외 구분 수단).
+                builder.append(segment(label, run: run, link: destination), bold: run.bold)
+            }
 
         case .hardBreak:
             // 폰트·색 없이 둔다(환경 값). 굵게도 하지 않는다 — 줄 높이가 이전과 같다.
@@ -653,6 +673,22 @@ struct InlineRunsText: View {
             alpha: alpha,
             background: nil
         ))
+    }
+
+    private func badgeSegment(_ label: String, badge: RichMarkdownLinkBadge, link: URL) -> AttributedString {
+        var attributed = InlineSegments.attributed(InlineSegments.Key(
+            string: RichMarkdownLinkBadge.paddedLabel(label),
+            link: nil,
+            italic: false,
+            strikethrough: false,
+            font: badge.font,
+            scale: fontScale.factor(for: badge.font.relativeTo),
+            foreground: badge.foreground,
+            alpha: 1,
+            background: nil
+        ))
+        attributed.link = link
+        return attributed
     }
 
     private func codeSegment(_ code: String, run: InlineRun, background: Color?) -> AttributedString {
