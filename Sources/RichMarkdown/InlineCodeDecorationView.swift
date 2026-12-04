@@ -64,7 +64,8 @@ struct InlineCodeChipTextRenderer: TextRenderer {
             for line in layout {
                 for rect in mergedRects(in: line, where: { $0[LinkBadgeTextAttribute.self] != nil }) {
                     guard rect.width > 0, rect.height > 0 else { continue }
-                    context.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(badgeBackground))
+                    let radius = min(rect.width, rect.height) / 2
+                    context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(badgeBackground))
                 }
             }
         }
@@ -247,7 +248,7 @@ public final class InlineCodeDecorationView: UIView {
                 }
                 if rect.width > 0, rect.height > 0 {
                     let radius = self.isCapsule
-                        ? rect.height / 2
+                        ? min(rect.width, rect.height) / 2
                         : min(InlineCodeChipMetrics.cornerRadius, rect.width / 2, rect.height / 2)
                     path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
                 }
