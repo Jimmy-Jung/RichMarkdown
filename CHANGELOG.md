@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-04
+
+### 추가
+
+- `RichMarkdownTheme.linkBadge`와 `RichMarkdownLinkBadge`. 호스트가 일치하는 링크를 UIKit과 iOS 18 이상의 SwiftUI에서 둥근 배지로 표시한다. 링크를 누르면 기존 `openURL` 경로로 전달한다.
+
+### 변경
+
+- `RichMarkdownStreamingTextBuffer.append(_:)`가 게시 대기 중인 문자열에 새 조각을 직접 붙인다. 프레임마다 모은 조각을 한 번에 게시한다.
+
 ## [0.10.1] - 2026-12-02
 
 블록 표시 확장 릴리스다. 앱이 최상위 블록마다 조작 UI를 덧붙일 수 있게 하고, 받는 중인 코드 블록과 문단 중간 표시 수식의 표시를 정리했다.
@@ -570,7 +580,8 @@ SwiftUI 렌더러(`LatexMarkdownView`)는 이번 변경에 포함되지 않는�
 - iOS 16은 배포 대상으로 선언했지만 실행 검증된 최소 runtime은 iOS 18.6 simulator다
 - 표, 원격 이미지, 신택스 하이라이팅, macOS UI는 이 버전의 비목표다
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.10.1...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.10.2...HEAD
+[0.10.2]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.2
 [0.10.1]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.1
 [0.10.0]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.0
 [0.9.1]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.9.1
