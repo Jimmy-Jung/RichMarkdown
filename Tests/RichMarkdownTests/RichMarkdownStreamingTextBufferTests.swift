@@ -137,14 +137,17 @@ import Testing
     @Test func appendAccumulatesOnPending() async throws {
         let frames = ManualFrames()
         let buffer = makeBuffer(.milliseconds(30), frames: frames)
+        var published: [String] = []
+        let subscription = buffer.$text.dropFirst().sink { published.append($0) }
+        defer { subscription.cancel() }
         buffer.append("가")
         frames.tick()
-        buffer.append("나")
-        buffer.append("다")
+        let chunks = (1...64).map { "조각\($0) " }
+        for chunk in chunks { buffer.append(chunk) }
         #expect(buffer.text == "가")
         try await waitUntil { frames.waitingCount == 1 }
         frames.tick()
-        #expect(buffer.text == "가나다")
+        #expect(published == ["가", "가" + chunks.joined()])
     }
 
     /// 실제 `CADisplayLink` 경로: 기본 init 버퍼도 프레임 콜백에서 게시한다.

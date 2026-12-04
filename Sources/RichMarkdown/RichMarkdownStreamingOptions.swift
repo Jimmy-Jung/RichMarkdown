@@ -86,7 +86,9 @@ public final class RichMarkdownStreamingTextBuffer: ObservableObject {
 
     /// 델타를 이어 붙인다. 아직 게시되지 않은 pending이 있으면 그 뒤에 붙는다.
     public func append(_ delta: String) {
-        update((pending ?? text) + delta)
+        if pending == nil { pending = text }
+        pending?.append(contentsOf: delta)
+        schedulePublish()
     }
 
     /// 스트림 종료·오류 시 남은 pending을 프레임을 기다리지 않고 즉시 게시한다.
