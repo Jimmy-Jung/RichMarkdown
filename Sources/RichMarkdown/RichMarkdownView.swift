@@ -15,6 +15,8 @@ public struct RichMarkdownView: View {
     private let boundedMarkdown: InputLimits.BoundedInput
     private let dollarMath: LatexDollarMathOptions
     private var blockPresentation: RichMarkdownBlockPresentation?
+    private var revisionID: UUID?
+    private var didDisplayRevision: (@MainActor () -> Void)?
 
     @StateObject private var model = RichMarkdownRenderModel()
     @Environment(\.richMarkdownTheme) private var theme
@@ -50,16 +52,30 @@ public struct RichMarkdownView: View {
         return view
     }
 
+    /// 같은 문서의 수정본을 준비하는 동안 직전 서식을 유지한다. 다른 문서나 새 응답 시도에는 새 ID를 쓴다.
+    /// onDisplay는 현재 입력의 파싱 결과가 뷰에 반영될 때 호출된다. 수식 이미지 로딩은 뒤따를 수 있다.
+    public func renderingRevisions(of id: UUID, onDisplay: (@MainActor () -> Void)? = nil) -> Self {
+        var view = self
+        view.revisionID = id
+        view.didDisplayRevision = onDisplay
+        return view
+    }
+
     public var body: some View {
         // 요청을 한 번만 canonicalize한다. 대형 원문의 bounded fallback도 body와
         // `.task(id:)`가 같은 값을 써야 이전 문서가 한 프레임 되살아나지 않는다.
         let request = currentRequest
         let document = displayedDocument(for: request)
+        let displayedRevision = didDisplayRevision != nil && document != nil && model.parseIdentity == request.parseIdentity
+            ? request.parseIdentity : nil
         let _ = probe?.didEvaluateRoot(showsDocument: document != nil)
         content(for: request, document: document)
             .environment(\.richMarkdownFontScale, fontScale)
             .task(id: request) {
                 model.submit(request)
+            }
+            .task(id: displayedRevision) {
+                if displayedRevision != nil, !Task.isCancelled { didDisplayRevision?() }
             }
     }
 
@@ -88,22 +104,21 @@ public struct RichMarkdownView: View {
                 RichMarkdownDocumentView(document: document, images: images, tail: tail, probe: probe)
                     .equatable()
             }
-        } else {
+        } else if revisionID == nil {
             // Request가 입력을 제한해 보관하므로 raw markdown을 UI에 직접 전달하지 않는다.
             Text(request.markdown)
                 .richMarkdownFont(theme.bodyFont)
                 .foregroundStyle(theme.textColor)
                 .textSelection(.enabled)
+        } else {
+            Color.clear.frame(height: 0).accessibilityHidden(true)
         }
     }
 
-    /// 표시할 모델 문서. `.task(id:)`는 body 뒤에 시작된다. 모델 문서가 현재 요청과 같은
-    /// parse identity거나 그 **스트리밍 prefix**면 표시한다 — append 중에는 새 parse가 게시될
-    /// 때까지 이전 렌더를 유지해 화면 전체가 원문 fallback으로 출렁이지 않게 한다. 다른 문서
-    /// (셀 재사용)는 여전히 한 프레임도 되살아나지 않는다.
+    /// 다음 파싱 결과가 준비될 때까지 같은 응답의 서식을 유지한다.
+    /// 새 ID가 들어오면 모델의 비동기 제출보다 먼저 이전 문서를 숨긴다.
     private func displayedDocument(for request: RichMarkdownRenderModel.Request) -> ParsedDocument? {
-        guard let identity = model.parseIdentity,
-              identity == request.parseIdentity || identity.isStreamingPrefix(of: request.parseIdentity)
+        guard let identity = model.parseIdentity, identity.canDisplay(whilePreparing: request.parseIdentity)
         else { return nil }
         return model.document
     }
@@ -123,13 +138,15 @@ public struct RichMarkdownView: View {
     }
 
     private var currentRequest: RichMarkdownRenderModel.Request {
-        RichMarkdownRenderModel.Request(
+        var request = RichMarkdownRenderModel.Request(
             boundedInput: boundedMarkdown,
             dollarMath: dollarMath,
             pointSize: mathPointSize,
             colorRGBA: resolvedTextColorRGBA,
             displayScale: displayScale
         )
+        request.revisionID = revisionID
+        return request
     }
 
     private var resolvedTextColorRGBA: UInt32 {

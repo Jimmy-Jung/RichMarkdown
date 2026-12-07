@@ -49,6 +49,32 @@ import UIKit
         #expect(identity(older).isStreamingPrefix(of: identity(newer)) == newer.hasPrefix(older))
     }
 
+    @Test func finalCitationRewriteKeepsTheDraftOnlyWithinTheSameRevisionGroup() async throws {
+        let model = RichMarkdownRenderModel()
+        var draft = request("# 첫 제목\n\n첫 문단")
+        draft.revisionID = UUID()
+        model.submit(draft)
+        try await waitForIdle(model)
+        let original = try #require(model.document)
+
+        var final = request("# 첫 제목\n\n첫 [출처](https://example.com) 문단")
+        final.revisionID = draft.revisionID
+        model.submit(final)
+        #expect(model.document == original)
+        #expect(model.parseIdentity == draft.parseIdentity)
+        try await waitForIdle(model)
+        #expect(model.parseIdentity == final.parseIdentity)
+        #expect(model.document != original)
+
+        var retry = request(final.markdown + " 재시도")
+        retry.revisionID = UUID()
+        #expect(!final.parseIdentity.canDisplay(whilePreparing: retry.parseIdentity))
+        model.submit(retry)
+        #expect(model.document == nil)
+        try await waitForIdle(model)
+        #expect(model.parseIdentity == retry.parseIdentity)
+    }
+
     @Test func latestSubmissionWinsPublication() async throws {
         let model = RichMarkdownRenderModel()
         for i in 1...20 {

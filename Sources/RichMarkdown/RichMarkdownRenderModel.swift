@@ -14,11 +14,19 @@ package final class RichMarkdownRenderModel: ObservableObject {
         package let markdown: String
         package let dollarMath: LatexDollarMathOptions
         package let wasTruncated: Bool
+        var revisionID: UUID? = nil
+
+        func canDisplay(whilePreparing next: Self) -> Bool {
+            guard revisionID == next.revisionID else { return false }
+            if self == next { return true }
+            guard dollarMath == next.dollarMath, !wasTruncated, !next.wasTruncated else { return false }
+            return revisionID != nil || isStreamingPrefix(of: next)
+        }
 
         /// `other`가 이 identity의 **스트리밍 append**(같은 파싱 설정, markdown 확장)인가.
         /// 잘린 입력은 표시 상한에서 prefix 관계가 깨지므로 제외한다.
         package func isStreamingPrefix(of other: ParseIdentity) -> Bool {
-            dollarMath == other.dollarMath
+            revisionID == other.revisionID && dollarMath == other.dollarMath
                 && !wasTruncated && !other.wasTruncated
                 && Self.hasPrefix(other.markdown, markdown)
         }
@@ -48,13 +56,15 @@ package final class RichMarkdownRenderModel: ObservableObject {
         /// 그리므로 false를 보낸다 — 아무도 읽지 않는 raster를 만들지 않는다.
         /// 인라인 수식 raster에는 영향이 없다.
         package let rastersDisplayMath: Bool
+        var revisionID: UUID? = nil
         package var wasTruncated: Bool { boundedInput.wasTruncated }
 
         package var parseIdentity: ParseIdentity {
             ParseIdentity(
                 markdown: markdown,
                 dollarMath: dollarMath,
-                wasTruncated: wasTruncated
+                wasTruncated: wasTruncated,
+                revisionID: revisionID
             )
         }
 
@@ -191,11 +201,13 @@ package final class RichMarkdownRenderModel: ObservableObject {
         // Markdown/dollar parsing 조건이 바뀌면 cache 결과가 게시되기 전에는 이전 문서를
         // 보이면 안 된다 — 셀 재사용에서 다른 메시지의 문서가 한 프레임 되살아난다.
         //
-        // 예외는 **스트리밍 append**다: 표시 중인 문서가 새 markdown의 prefix면 새 parse가
+        // 스트리밍 append와 명시적으로 같은 응답에 속한 수정본은 다음 파싱 결과가
         // 게시될 때까지 이전 렌더(문서 + 이미지)를 유지한다. 매 갱신 원문 fallback으로
         // 되돌리면 화면 전체가 원문 ↔ 렌더를 오가며 출렁인다(데모 실측).
         if parseIdentityChanged {
-            if isStreamingAppend {
+            let isSameRevision = request.revisionID != nil
+                && parseIdentity?.canDisplay(whilePreparing: request.parseIdentity) == true
+            if isStreamingAppend || isSameRevision {
                 // 문서·이미지는 그대로 두고(fallback이 보이지 않는다) 변경 알림만 한 번 낸다.
                 // 실측(iPad 8 A12 60 Hz, 6라운드 교차): 이 알림을 빼면 SwiftUI 스트리밍의 늦은
                 // 프레임 초과가 11–35 ms/s 늘었다. iPad Pro M5는 차이가 없었고 UIKit도 나빠지지 않았다.

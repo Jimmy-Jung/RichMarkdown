@@ -223,6 +223,32 @@ import UIKit
         return (controller, window)
     }
 
+    @Test func finalRevisionPublishesOnceAndNeverFallsBackDuringCitationRewrite() async throws {
+        let probe = RichMarkdownBodyProbe()
+        let id = UUID()
+        var displays = 0
+        func view(_ markdown: String, final: Bool) -> some View {
+            RichMarkdownView(markdown: markdown)
+                .renderingRevisions(of: id, onDisplay: final ? { @MainActor @Sendable in displays += 1 } : nil)
+                .environment(\.richMarkdownBodyProbe, probe)
+        }
+        let draft = "# 제목\n\n근거 있는 답변"
+        let controller = UIHostingController(rootView: view(draft, final: false))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await waitUntil { probe.documentBodies > 0 }
+        let initialFallbacks = probe.fallbackBodies
+        #expect(displays == 0)
+
+        controller.rootView = view(draft, final: true)
+        try await waitUntil { displays == 1 }
+        controller.rootView = view("# 제목\n\n[출처](https://example.com) 있는 답변", final: true)
+        try await waitUntil { displays == 2 }
+        #expect(probe.fallbackBodies == initialFallbacks)
+    }
+
     /// 스트리밍 tick의 parse 전 갱신: markdown 변경은 `RichMarkdownView` body까지만 닿고 문서
     /// 하위 뷰는 parse 결과가 게시될 때 한 번 다시 그린다.
     ///
