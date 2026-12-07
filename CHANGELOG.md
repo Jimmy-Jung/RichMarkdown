@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-07
+
+### 추가
+
+- SwiftUI의 `RichMarkdownView.renderingRevisions(of:onDisplay:)`가 같은 응답의 최종본을 파싱하는 동안 직전 서식을 유지한다. 재시도에 새 ID를 주면 이전 응답을 즉시 숨긴다.
+- `onDisplay`는 현재 본문의 파싱 결과가 뷰에 반영되면 호출된다. 수식 이미지는 이후에도 준비될 수 있다.
+
 ## [0.10.2] - 2026-12-04
 
 ### 추가
@@ -580,7 +587,8 @@ SwiftUI 렌더러(`LatexMarkdownView`)는 이번 변경에 포함되지 않는�
 - iOS 16은 배포 대상으로 선언했지만 실행 검증된 최소 runtime은 iOS 18.6 simulator다
 - 표, 원격 이미지, 신택스 하이라이팅, macOS UI는 이 버전의 비목표다
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.10.2...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown/compare/0.10.3...HEAD
+[0.10.3]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.3
 [0.10.2]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.2
 [0.10.1]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.1
 [0.10.0]: https://github.com/Jimmy-Jung/RichMarkdown/releases/tag/0.10.0

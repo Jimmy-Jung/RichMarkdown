@@ -3,9 +3,9 @@
 [![Swift 6.0](https://img.shields.io/badge/Swift-6.0-orange.svg)](https://swift.org)
 [![Platform](https://img.shields.io/badge/platform-iOS%2016%2B-lightgrey.svg)](https://developer.apple.com/ios/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.10.2%20beta-yellow.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.10.3%20beta-yellow.svg)](CHANGELOG.md)
 
-> **0.10.2 beta** — 지정한 호스트의 링크를 배지로 표시하고, 스트리밍 텍스트 버퍼는 프레임이 오기 전까지 새 조각을 대기 문자열에 직접 붙인다.
+> **0.10.3 beta** — SwiftUI에서 같은 응답의 최종본을 파싱하는 동안 초안의 서식을 유지한다.
 > 0.10.1은 블록 표시 확장과 문단 중간 표시 수식 조판을 포함한다. 0.10.0은 검증 보강 릴리스다
 > ([검증 보고서](Docs/report/verification/README.md)).
 > 0.9.0부터 수식 엔진을 iOS·Android 공통 native [RaTeX](https://github.com/erweixin/RaTeX)
@@ -30,6 +30,11 @@ generation 관리를 공유한다.
 - 스트리밍 입력(최신 전체 `String`)을 전제로 설계했다. coalescing + latest-wins.
 - 시스템 텍스트 선택, Dynamic Type, VoiceOver, light/dark를 따른다.
   텍스트 선택이 제한되는 경우는 [알려진 제약](#알려진-제약)을 참고한다.
+
+## 0.10.3 베타 핵심
+
+- 같은 응답의 초안과 최종본에 `.renderingRevisions(of: responseID)`를 사용한다. 재시도에는 새 ID를 지정한다.
+- 최종 본문이 뷰에 반영되는 시점이 필요하면 `onDisplay`를 전달한다. 수식 이미지는 이후에 준비될 수 있다.
 
 ## 0.10.2 베타 핵심
 
@@ -183,7 +188,7 @@ SSE 스트리밍 GIF는 `scripts/capture-sse-gifs.sh`로, 블록 편집 GIF는 `
 ```swift
 dependencies: [
     // 0.x 베타는 minor 버전에서도 공개 API가 바뀔 수 있으므로 minor로 고정한다.
-    .package(url: "https://github.com/Jimmy-Jung/RichMarkdown.git", .upToNextMinor(from: "0.10.2")),
+    .package(url: "https://github.com/Jimmy-Jung/RichMarkdown.git", .upToNextMinor(from: "0.10.3")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: ["RichMarkdown"]),
