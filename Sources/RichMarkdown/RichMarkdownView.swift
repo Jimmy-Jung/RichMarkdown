@@ -452,7 +452,7 @@ private struct TableBlockView: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            TableLayout(rowCounts: [table.header.count] + table.rows.map(\.count)) {
                 tableRow(table.header, rowNumber: nil)
                 ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
                     tableRow(row, rowNumber: index + 1)
@@ -464,17 +464,15 @@ private struct TableBlockView: View {
 
     @ViewBuilder
     private func tableRow(_ cells: [[InlineRun]], rowNumber: Int?) -> some View {
-        GridRow {
-            ForEach(Array(cells.enumerated()), id: \.offset) { column, runs in
-                TableCellView(
-                    runs: rowNumber == nil ? runs.map(\.boldened) : runs,
-                    images: images,
-                    alignment: alignment(at: column),
-                    textAlignment: textAlignment(at: column),
-                    isHeader: rowNumber == nil,
-                    accessibilityHint: accessibilityHint(rowNumber: rowNumber, column: column)
-                )
-            }
+        ForEach(Array(cells.enumerated()), id: \.offset) { column, runs in
+            TableCellView(
+                runs: rowNumber == nil ? runs.map(\.boldened) : runs,
+                images: images,
+                alignment: alignment(at: column),
+                textAlignment: textAlignment(at: column),
+                isHeader: rowNumber == nil,
+                accessibilityHint: accessibilityHint(rowNumber: rowNumber, column: column)
+            )
         }
     }
 
@@ -505,6 +503,58 @@ private struct TableBlockView: View {
     }
 }
 
+/// 가로 스크롤 안에서는 제안 폭이 없다. 먼저 열 폭을 정하고 그 폭에서 다시 측정해야
+/// 긴 셀이 여러 줄로 바뀔 때 같은 행의 테두리와 다음 행의 위치도 함께 바뀐다.
+private struct TableLayout: Layout {
+    let rowCounts: [Int]
+
+    struct Cache {
+        var widths: [CGFloat]
+        var heights: [CGFloat]
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        // 기존 텍스트 폭 96...240pt에 양쪽 여백 10pt씩 포함.
+        var widths = Array(repeating: CGFloat(116), count: rowCounts.max() ?? 0)
+        var start = 0
+        for count in rowCounts {
+            for column in 0..<count {
+                let ideal = subviews[start + column].sizeThatFits(.unspecified).width
+                widths[column] = max(widths[column], min(260, ceil(ideal)))
+            }
+            start += count
+        }
+        start = 0
+        let heights = rowCounts.map { count in
+            defer { start += count }
+            return (0..<count).reduce(CGFloat.zero) { height, column in
+                let proposal = ProposedViewSize(width: widths[column], height: nil)
+                return max(height, ceil(subviews[start + column].sizeThatFits(proposal).height))
+            }
+        }
+        return Cache(widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        var index = 0
+        var y = bounds.minY
+        for (row, count) in rowCounts.enumerated() {
+            var x = bounds.minX
+            for column in 0..<count {
+                let size = ProposedViewSize(width: cache.widths[column], height: cache.heights[row])
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: size)
+                x += cache.widths[column]
+                index += 1
+            }
+            y += cache.heights[row]
+        }
+    }
+}
+
 private struct TableCellView: View {
     let runs: [InlineRun]
     let images: [MathSegment: RenderedMath]
@@ -518,7 +568,9 @@ private struct TableCellView: View {
     var body: some View {
         InlineRunsText(runs: runs, images: images, font: theme.bodyFont)
             .multilineTextAlignment(textAlignment)
-            .frame(minWidth: 96, maxWidth: 240, alignment: alignment)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(isHeader ? theme.codeHeaderBackground : Color.clear)
